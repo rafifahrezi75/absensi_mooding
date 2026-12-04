@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\AttendanceExportController;
 use App\Http\Controllers\Api\FaceEngineProxyController;
 use App\Http\Controllers\Api\HrdController;
 use App\Http\Controllers\Api\IntegrationController;
@@ -40,6 +41,7 @@ Route::prefix('hrd')->middleware([StartSession::class])->group(function () {
         Route::delete('/employees/{id}/face-packets', [HrdController::class, 'deleteFacePacket']);
         Route::post('/employees/{id}/reset-pin', [HrdController::class, 'resetPin']);
         Route::get('/logs', [HrdController::class, 'logs']);
+        Route::get('/logs-export', AttendanceExportController::class);
         Route::get('/logs/{id}', [HrdController::class, 'showLog']);
         Route::post('/logs/{id}/retry', [HrdController::class, 'retrySync']);
         Route::post('/sync-queue', [HrdController::class, 'syncQueue']);

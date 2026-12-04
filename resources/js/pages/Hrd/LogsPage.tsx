@@ -10,6 +10,7 @@ import {
   Search,
   Filter,
   RefreshCw,
+  Download,
   Image as ImageIcon,
   AlertTriangle,
   CheckCircle2,
@@ -27,6 +28,7 @@ export function LogsPage() {
   const navigate = useNavigate();
   const [logs, setLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [exporting, setExporting] = useState<boolean>(false);
   const [page, setPage] = useState<number>(1);
   const [totalPages, setTotalPages] = useState<number>(1);
 
@@ -66,6 +68,37 @@ export function LogsPage() {
     e.preventDefault();
     setPage(1);
     fetchLogs();
+  };
+
+  const handleExport = async () => {
+    if (!dateFrom || !dateTo) {
+      toast.error('Pilih tanggal awal dan akhir sebelum mengekspor');
+      return;
+    }
+
+    setExporting(true);
+    try {
+      const response = await axios.get('/api/hrd/logs-export', {
+        params: { date_from: dateFrom, date_to: dateTo },
+        responseType: 'blob',
+      });
+      const disposition = response.headers['content-disposition'] || '';
+      const filename = disposition.match(/filename="?([^";]+)"?/i)?.[1]
+        || `Absensi_${dateFrom}_${dateTo}.xlsx`;
+      const url = URL.createObjectURL(response.data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast.success('File absensi berhasil diekspor');
+    } catch (error) {
+      toast.error('Gagal mengekspor file absensi');
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleRetrySync = async (id: number) => {
@@ -111,6 +144,16 @@ export function LogsPage() {
           </div>
 
           <div className="flex items-center gap-2">
+            <Button
+              variant="default"
+              size="sm"
+              onClick={handleExport}
+              disabled={exporting}
+              className="gap-1.5 text-xs h-9"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{exporting ? 'Mengekspor...' : 'Ekspor Excel'}</span>
+            </Button>
             <Button
               variant="outline"
               size="sm"
