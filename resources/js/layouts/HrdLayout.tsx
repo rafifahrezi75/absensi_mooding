@@ -14,6 +14,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Menu,
+  Database,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -108,6 +109,11 @@ export function HrdLayout({ children }: HrdLayoutProps) {
       title: 'Karyawan & Biometrik',
       icon: Users,
       path: '/hrd/employees',
+    },
+    {
+      title: 'Master Shift & Entitas',
+      icon: Database,
+      path: '/hrd/master-data',
     },
     {
       title: 'Log & Audit Foto',

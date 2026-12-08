@@ -254,6 +254,8 @@ class HrdController extends Controller
     public function showEmployee(Request $request, $id): JsonResponse
     {
         $employee = Employee::with([
+            'shiftSnapshot',
+            'businessEntity',
             'faceEmbeddings' => function ($q) {
                 $q->where('is_active', true)->with('enroller')->orderBy('id', 'desc');
             },
@@ -264,8 +266,8 @@ class HrdController extends Controller
             },
         ])->findOrFail($id);
 
-        $shift = null;
-        if ($employee->shift_id) {
+        $shift = $employee->shiftSnapshot;
+        if (! $shift && $employee->shift_id) {
             $shift = ShiftSnapshot::where('company_id', $employee->company_id)
                 ->where('external_shift_id', $employee->shift_id)
                 ->first();
@@ -330,6 +332,8 @@ class HrdController extends Controller
                 'company_id' => $employee->company_id,
                 'cabang_id' => $employee->cabang_id,
                 'proyek_id' => $employee->proyek_id,
+                'shift_snapshot_id' => $employee->shift_snapshot_id,
+                'business_entity_id' => $employee->business_entity_id,
                 'status' => $employee->status,
                 'profile_photo_path' => $employee->profile_photo_path,
                 'profile_photo_url' => $employee->profile_photo_url,
@@ -346,6 +350,11 @@ class HrdController extends Controller
                 'break_start_time' => $shift->break_start_time ? substr($shift->break_start_time, 0, 5) : null,
                 'break_end_time' => $shift->break_end_time ? substr($shift->break_end_time, 0, 5) : null,
                 'is_overnight' => (bool) $shift->is_overnight,
+            ] : null,
+            'entity' => $employee->businessEntity ? [
+                'id' => $employee->businessEntity->id,
+                'code' => $employee->businessEntity->code,
+                'name' => $employee->businessEntity->name,
             ] : null,
             'location' => $location ? [
                 'id' => $location->id,

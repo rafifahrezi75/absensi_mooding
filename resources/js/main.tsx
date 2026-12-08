@@ -14,6 +14,7 @@ import { EmployeeFaceEnrollPage } from '@/pages/Hrd/EmployeeFaceEnrollPage';
 import { LogsPage } from '@/pages/Hrd/LogsPage';
 import { LogDetailPage } from '@/pages/Hrd/LogDetailPage';
 import { SettingsPage } from '@/pages/Hrd/SettingsPage';
+import { MasterDataPage } from '@/pages/Hrd/MasterDataPage';
 
 function App() {
   return (
@@ -31,6 +32,7 @@ function App() {
           <Route path="/hrd/logs" element={<LogsPage />} />
           <Route path="/hrd/logs/:id" element={<LogDetailPage />} />
           <Route path="/hrd/settings" element={<SettingsPage />} />
+          <Route path="/hrd/master-data" element={<MasterDataPage />} />
           <Route path="*" element={<Navigate to="/kiosk" replace />} />
         </Routes>
       </BrowserRouter>

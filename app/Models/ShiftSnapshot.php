@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class ShiftSnapshot extends Model
 {
@@ -24,4 +25,9 @@ class ShiftSnapshot extends Model
         'is_overnight' => 'boolean',
         'synced_at' => 'datetime',
     ];
+
+    public function employees(): HasMany
+    {
+        return $this->hasMany(Employee::class);
+    }
 }

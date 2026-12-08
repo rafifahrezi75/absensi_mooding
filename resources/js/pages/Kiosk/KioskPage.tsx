@@ -24,6 +24,7 @@ import {
   checkPythonEngineHealth,
   captureFrameBlob,
   detectFaceBoxFast,
+  isFaceInsideGuide,
   loadFaceDetectionModel,
   recognizeFaceWithPython,
 } from '@/lib/biometricEngine';
@@ -141,7 +142,7 @@ export function KioskPage() {
         context.clearRect(0, 0, overlay.width, overlay.height);
         const faceBox = await detectFaceBoxFast(video);
         if (faceBox) {
-          context.strokeStyle = '#34d399';
+          context.strokeStyle = isFaceInsideGuide(faceBox, overlay.width, overlay.height) ? '#34d399' : '#f59e0b';
           context.lineWidth = 3;
           context.strokeRect(faceBox.x, faceBox.y, faceBox.width, faceBox.height);
         }
@@ -436,7 +437,6 @@ export function KioskPage() {
 
       try {
         serverOnlyTimerRef.current++;
-        const timerStep = serverOnlyTimerRef.current;
 
         setChallengeUI({
           text: 'Hadap Lurus',
@@ -447,13 +447,24 @@ export function KioskPage() {
 
         if (videoRef.current.readyState >= 2) {
           const faceBox = await detectFaceBoxFast(videoRef.current);
-          if (faceBox && faceBox.width >= 50 && faceBox.height >= 50) {
+          const faceInsideGuide = faceBox && isFaceInsideGuide(
+            faceBox,
+            videoRef.current.videoWidth,
+            videoRef.current.videoHeight
+          );
+          if (faceInsideGuide) {
             steadyFaceCount++;
           } else {
             steadyFaceCount = 0;
+            setChallengeUI({
+              text: 'Masuk ke dalam bingkai',
+              subtext: 'Seluruh wajah harus berada di dalam lingkaran',
+              badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+              borderClass: 'border-amber-400 scale-100',
+            });
           }
 
-          const shouldScan = steadyFaceCount >= 2 || (timerStep >= 12 && steadyFaceCount >= 1);
+          const shouldScan = steadyFaceCount >= 2;
           if (shouldScan) {
             steadyFaceCount = 0;
             serverOnlyTimerRef.current = 0;

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Storage;
 
@@ -20,10 +21,12 @@ class Employee extends Model
         'profile_photo_path',
         'jabatan',
         'entitasshelter_id',
+        'business_entity_id',
         'cabang_id',
         'proyek_id',
         'kebutuhan_proyek_id',
         'shift_id',
+        'shift_snapshot_id',
         'status',
         'pin_hash',
         'biometric_consent_at',
@@ -71,5 +74,15 @@ class Employee extends Model
     public function attendanceEvents(): HasMany
     {
         return $this->hasMany(AttendanceEvent::class, 'employee_id');
+    }
+
+    public function shiftSnapshot(): BelongsTo
+    {
+        return $this->belongsTo(ShiftSnapshot::class);
+    }
+
+    public function businessEntity(): BelongsTo
+    {
+        return $this->belongsTo(BusinessEntity::class);
     }
 }

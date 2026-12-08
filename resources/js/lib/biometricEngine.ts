@@ -5,6 +5,25 @@ let modelLoadingPromise: Promise<void> | null = null;
 let faceDetectorLoaded = false;
 let faceDetectorLoadingPromise: Promise<void> | null = null;
 
+export type FaceBox = { x: number; y: number; width: number; height: number };
+
+export function isFaceInsideGuide(faceBox: FaceBox, videoWidth: number, videoHeight: number): boolean {
+  if (videoWidth <= 0 || videoHeight <= 0 || faceBox.width < 50 || faceBox.height < 50) return false;
+
+  const centerX = videoWidth / 2;
+  const centerY = videoHeight / 2;
+  const radiusX = videoWidth * 0.2 * 0.9;
+  const radiusY = videoHeight / 3 * 0.9;
+  const points = [
+    [faceBox.x, faceBox.y + faceBox.height / 2],
+    [faceBox.x + faceBox.width, faceBox.y + faceBox.height / 2],
+    [faceBox.x + faceBox.width / 2, faceBox.y],
+    [faceBox.x + faceBox.width / 2, faceBox.y + faceBox.height],
+  ];
+
+  return points.every(([x, y]) => ((x - centerX) / radiusX) ** 2 + ((y - centerY) / radiusY) ** 2 <= 1);
+}
+
 export async function loadFaceDetectionModel(): Promise<void> {
   if (faceDetectorLoaded) return;
   if (faceDetectorLoadingPromise) return faceDetectorLoadingPromise;
@@ -23,7 +42,7 @@ export async function loadFaceDetectionModel(): Promise<void> {
 
 export async function detectFaceBoxFast(
   video: HTMLVideoElement
-): Promise<{ x: number; y: number; width: number; height: number } | null> {
+): Promise<FaceBox | null> {
   if (!faceDetectorLoaded || !video || video.readyState < 2) {
     return null;
   }

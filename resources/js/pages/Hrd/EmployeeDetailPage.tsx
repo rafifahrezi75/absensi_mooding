@@ -55,6 +55,9 @@ export function EmployeeDetailPage() {
     | null
   >(null);
   const [deletingFace, setDeletingFace] = useState<boolean>(false);
+  const [masterData, setMasterData] = useState<{ shifts: any[]; entities: any[] }>({ shifts: [], entities: [] });
+  const [assignment, setAssignment] = useState({ shift_snapshot_id: '', business_entity_id: '' });
+  const [savingAssignment, setSavingAssignment] = useState(false);
 
   const [pinModalOpen, setPinModalOpen] = useState<boolean>(false);
   const [newPin, setNewPin] = useState<string>('');
@@ -78,6 +81,7 @@ export function EmployeeDetailPage() {
 
   useEffect(() => {
     fetchDetail();
+    axios.get('/api/hrd/master-data').then((response) => setMasterData(response.data)).catch(() => {});
     return () => {
       stopProfileCamera();
     };
@@ -196,11 +200,32 @@ export function EmployeeDetailPage() {
     try {
       const res = await axios.get(`/api/hrd/employees/${id}`);
       setData(res.data);
+      setAssignment({
+        shift_snapshot_id: res.data.employee.shift_snapshot_id ? String(res.data.employee.shift_snapshot_id) : '',
+        business_entity_id: res.data.employee.business_entity_id ? String(res.data.employee.business_entity_id) : '',
+      });
     } catch (err) {
       toast.error('Gagal mengambil data detail karyawan');
       navigate('/hrd/employees');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const saveAssignment = async () => {
+    if (!data?.employee) return;
+    setSavingAssignment(true);
+    try {
+      await axios.put(`/api/hrd/employees/${data.employee.id}/assignment`, {
+        shift_snapshot_id: assignment.shift_snapshot_id ? Number(assignment.shift_snapshot_id) : null,
+        business_entity_id: assignment.business_entity_id ? Number(assignment.business_entity_id) : null,
+      });
+      toast.success('Shift dan entitas karyawan diperbarui');
+      await fetchDetail();
+    } catch (error: any) {
+      toast.error(error.response?.data?.message || 'Gagal memperbarui penugasan');
+    } finally {
+      setSavingAssignment(false);
     }
   };
 
@@ -920,6 +945,21 @@ export function EmployeeDetailPage() {
                     </CardDescription>
                   </CardHeader>
                   <CardContent className="p-4">
+                    <div className="mb-4 grid gap-3 border-b pb-4">
+                      <label className="text-xs font-medium">Shift karyawan
+                        <select className="mt-1 h-9 w-full rounded-md border bg-background px-3 text-sm" value={assignment.shift_snapshot_id} onChange={(event) => setAssignment({ ...assignment, shift_snapshot_id: event.target.value })}>
+                          <option value="">Tanpa shift</option>
+                          {masterData.shifts.map((shift) => <option key={shift.id} value={shift.id}>{shift.shift_name} ({shift.start_time.slice(0, 5)}–{shift.end_time.slice(0, 5)})</option>)}
+                        </select>
+                      </label>
+                      <label className="text-xs font-medium">Entitas
+                        <select className="mt-1 h-9 w-full rounded-md border bg-background px-3 text-sm" value={assignment.business_entity_id} onChange={(event) => setAssignment({ ...assignment, business_entity_id: event.target.value })}>
+                          <option value="">Tanpa entitas</option>
+                          {masterData.entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.code ? `${entity.code} · ` : ''}{entity.name}</option>)}
+                        </select>
+                      </label>
+                      <Button size="sm" onClick={saveAssignment} disabled={savingAssignment}>{savingAssignment ? 'Menyimpan...' : 'Simpan Penugasan'}</Button>
+                    </div>
                     {data.shift ? (
                       <div className="space-y-3 text-xs">
                         <div className="flex justify-between border-b pb-2">
