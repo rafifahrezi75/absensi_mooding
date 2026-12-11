@@ -1,4 +1,113 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Mooding Face Engine
+
+Mode utama aplikasi ini adalah mesin kamera absensi. Aplikasi utama menyimpan master karyawan dan aturan absensi; proyek ini menjalankan kamera, liveness, pencocokan embedding, dan mengirim event absensi.
+
+## Mode mesin
+
+Buka `https://HOST/machine` pada perangkat kamera. Mode ini mempertahankan header Mooding, memperbesar kamera hingga hampir penuh layar, dan menyembunyikan akses Panel HRD. Route `/kiosk` tetap dipertahankan untuk kompatibilitas lokal selama migrasi.
+
+## Kontrak integrasi aplikasi utama
+
+Semua request ke engine memakai header `X-Biometric-Secret` dan HTTPS. Jangan kirim secret di URL atau kode frontend yang dapat dibaca publik.
+
+### 1. Health check
+
+```http
+GET /api/face-engine/health
+X-Biometric-Secret: <FACE_ENGINE_SECRET>
+```
+
+Output berisi status model, versi model, jumlah karyawan/vector yang sedang tercache, dan `gallery_version`.
+
+### 2. Pendaftaran wajah
+
+Pendaftaran dimulai dari aplikasi utama, bukan dari panel mesin. Kirim 3--5 foto pose `front`, `slight_left`, dan `slight_right` ke proxy berikut:
+
+```http
+POST /api/face-engine/api/v1/enroll
+Content-Type: multipart/form-data
+X-Biometric-Secret: <FACE_ENGINE_SECRET>
+
+external_karyawan_id=7812
+pose_label=front
+images[]=@front-1.jpg
+images[]=@front-2.jpg
+images[]=@front-3.jpg
+```
+
+Engine memvalidasi satu wajah, kualitas, pose, blur, brightness, outlier, dan benturan identitas. Output mengandung `embeddings`, `prototypes`, `mean_embedding`, metadata kualitas, serta versi model. Aplikasi utama menyimpan hasil pendaftaran dan mengirim data gallery ke `/api/face-engine/api/v1/cache/sync`.
+
+Embedding adalah vector float hasil model, bukan foto. Simpan sebagai JSON array atau binary terenkripsi di sisi server. Jangan menaruh embedding di localStorage atau mengirimkannya ke browser selain saat benar-benar diperlukan.
+
+### 3. Sinkronisasi gallery
+
+```http
+POST /api/face-engine/api/v1/cache/sync
+Content-Type: application/json
+X-Biometric-Secret: <FACE_ENGINE_SECRET>
+
+{
+  "replace_all": true,
+  "source_version": "employees-2026-12-11T10:00:00Z",
+  "employees": [
+    {
+      "employee_id": 123,
+      "external_karyawan_id": 7812,
+      "company_id": 9,
+      "id_karyawan": "KRY-000123",
+      "nama_karyawan": "Nama Karyawan",
+      "embeddings": [{"vector": [0.012, -0.031], "model_name": "buffalo_s"}]
+    }
+  ]
+}
+```
+
+### 4. Pengenalan wajah
+
+Kamera mengirim beberapa frame ke `/api/face-engine/api/v1/recognize`. Output engine berisi `decision`, `employee`, `confidence_score`, `liveness_passed`, `quality_metrics`, `top1_score`, `score_margin`, dan `attestation_token`. Hanya keputusan `VERIFIED` yang boleh diteruskan sebagai absensi.
+
+### 5. Pengiriman event absensi
+
+Aplikasi utama menerima hasil verified dan menyimpan aturan bisnisnya sendiri. Event dikirim ke:
+
+```http
+POST /api/integrations/face-attendance/events
+X-Signature: <HMAC_SHA256>
+Content-Type: application/json
+```
+
+Gunakan `idempotency_key` UUID yang sama saat retry. Server utama wajib menganggap key yang sama sebagai event yang sama agar jaringan retry tidak membuat absensi ganda. Tipe yang didukung: `clock_in`, `clock_out`, `break_start`, `break_end`, `overtime_start`, dan `overtime_end`.
+
+## Pembagian kepemilikan data
+
+| Data | Pemilik | Di engine |
+|---|---|---|
+| Master karyawan, NIK, cabang, shift | Aplikasi utama | Cache minimum untuk pencocokan |
+| Foto pendaftaran | Aplikasi utama | Diproses sementara, tidak menjadi UI publik |
+| Embedding/prototype | Aplikasi utama sebagai sumber | Cache gallery lokal terenkripsi |
+| Aturan masuk/pulang dan payroll | Aplikasi utama | Tidak disimpan sebagai keputusan final |
+| Hasil deteksi | Engine | Dikirim sebagai event |
+| Absensi final dan laporan | Aplikasi utama | Tidak menjadi sumber kebenaran |
+
+## Deployment VPS
+
+Laravel menjadi proxy/API gateway, sedangkan `face-engine` berjalan sebagai service Python FastAPI pada port internal 8005. Reverse proxy hanya membuka Laravel melalui HTTPS. Set `BIOMETRIC_ENGINE_URL`, `BIOMETRIC_SHARED_SECRET`, `INTEGRATION_SECRET`, dan `APP_URL` melalui environment server. Jangan memakai secret default pada production.
+
+## Tabel database
+
+Tabel yang wajib untuk mode engine: `employees`, `face_embeddings`, `kiosk_locations`, `kiosk_devices`, `attendance_events`, `absensi_integration_receipts`, `system_settings`, dan tabel cache/jobs Laravel. `face_verification_attempts` dipakai untuk audit teknis.
+
+Tabel panel HRD seperti `hrd_users`, `business_entities`, `shift_snapshots`, `attendance_button_configs`, dan `sync_logs` masih ada selama masa kompatibilitas route lama. Tabel tersebut boleh di-drop hanya setelah aplikasi utama mengambil alih sinkronisasi master dan route HRD/fallback sudah dinonaktifkan. Migration cleanup harus dijalankan pada database dummy atau setelah backup.
+
+## Menjalankan lokal
+
+```bash
+composer run dev
+python -m uvicorn app.main:app --app-dir face-engine --host 127.0.0.1 --port 8005
+npm run build
+```
+
+Uji halaman mesin di `/machine`, lalu cek `/api/face-engine/health` dari server Laravel.
 
 <p align="center">
 <a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>

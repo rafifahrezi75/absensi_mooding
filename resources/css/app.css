@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import './theme.css';
+@import './mooding.css';
 
 @custom-variant dark (&:is(.dark *));
 
@@ -33,6 +34,64 @@
       font-size: 16px !important;
     }
   }
+}
+
+@layer components {
+  .mooding-topbar {
+    color: #fff;
+    background:
+      radial-gradient(900px 80px at 20% 0, rgba(124,58,237,.45), transparent 65%),
+      radial-gradient(800px 90px at 55% 0, rgba(6,182,212,.40), transparent 65%),
+      radial-gradient(700px 90px at 85% 0, rgba(236,72,153,.35), transparent 65%),
+      linear-gradient(90deg, rgba(17,24,39,1), rgba(31,41,55,1));
+    border-bottom: 1px solid rgba(255, 255, 255, .18);
+  }
+  .mooding-kiosk-shell {
+    background-color: #6f2d0d;
+    background-image: url('/mooding-ui/sidebar-wood.webp');
+    background-size: 18rem auto;
+  }
+  .mooding-sidebar-label {
+    position: absolute;
+    left: 3.25rem;
+    z-index: 70;
+    display: none;
+    min-width: max-content;
+    border: 1px solid #e1ad3b;
+    border-radius: .25rem;
+    padding: .3rem .65rem;
+    color: #fff3df;
+    background-color: #783700;
+    background-image: url('/mooding-ui/wood-header.jpg');
+    background-size: cover;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, .35);
+    font-size: .75rem;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .group:hover > .mooding-sidebar-label,
+  .group:focus-visible > .mooding-sidebar-label { display: block; }
+  .mooding-workspace { @apply border border-[#B59173] bg-[#F4F2EB] shadow-md; }
+  .mooding-wood-header {
+    color: #fff3df;
+    background-color: #783700;
+    background-image: linear-gradient(rgba(120,55,0,.18), rgba(120,55,0,.18)), url('/mooding-ui/wood-header.jpg');
+    background-size: cover;
+    background-position: center;
+    text-shadow: 0 1px 2px rgba(0,0,0,.45);
+  }
+  .mooding-action-button {
+    @apply inline-flex min-h-8 items-center justify-center gap-1 rounded-lg px-3 text-xs font-bold transition-transform focus-visible:outline-2 focus-visible:outline-offset-2;
+    color: #fff7ed;
+    background: linear-gradient(180deg, #c9660b, #9a4305);
+    outline-color: #fed7aa;
+    box-shadow: inset 0 2px 2px rgba(255,255,255,.35), inset 0 -5px 8px rgba(0,0,0,.16), 0 5px 9px rgba(0,0,0,.16);
+  }
+  .mooding-action-button:hover { transform: translateY(-1px) scale(1.02); }
+  .mooding-table thead { background-color: #783700; background-image: url('/mooding-ui/wood-table.jpg'); color: #fff3df; }
+  .mooding-table tbody tr:nth-child(odd) { background: #e7e1d1; }
+  .mooding-table tbody tr:nth-child(even) { background: #f4f2eb; }
+  .mooding-table tbody tr:hover { background: #fff8ea; color: #823756; }
 }
 
 @utility container {

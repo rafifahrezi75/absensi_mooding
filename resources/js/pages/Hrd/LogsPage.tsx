@@ -1,7 +1,6 @@
+import { useHrdActive } from '@/layouts/HrdLayout';
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { HrdLayout } from '@/layouts/HrdLayout';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -26,6 +25,7 @@ import { formatLateLabel } from '@/lib/utils';
 
 export function LogsPage() {
   const navigate = useNavigate();
+  const active = useHrdActive();
   const [logs, setLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [exporting, setExporting] = useState<boolean>(false);
@@ -40,8 +40,8 @@ export function LogsPage() {
   const [anomalyOnly, setAnomalyOnly] = useState<boolean>(false);
 
   useEffect(() => {
-    fetchLogs();
-  }, [page, attendanceType, authMethod, syncStatus, anomalyOnly]);
+    if (active) fetchLogs();
+  }, [page, attendanceType, authMethod, syncStatus, anomalyOnly, active]);
 
   const fetchLogs = async () => {
     setLoading(true);
@@ -66,8 +66,8 @@ export function LogsPage() {
 
   const handleFilterSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setPage(1);
-    fetchLogs();
+    if (page === 1) fetchLogs();
+    else setPage(1);
   };
 
   const handleExport = async () => {
@@ -133,43 +133,9 @@ export function LogsPage() {
   };
 
   return (
-    <HrdLayout>
-      <div className="space-y-6 max-w-7xl mx-auto">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Log & Audit Absensi</h1>
-            <p className="text-xs text-muted-foreground">
-              Riwayat lengkap tap kehadiran biometrik, verifikasi foto bukti darurat, dan status integrasi ERP.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Button
-              variant="default"
-              size="sm"
-              onClick={handleExport}
-              disabled={exporting}
-              className="gap-1.5 text-xs h-9"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>{exporting ? 'Mengekspor...' : 'Ekspor Excel'}</span>
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={fetchLogs}
-              disabled={loading}
-              className="gap-1.5 text-xs h-9"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Perbarui Data</span>
-            </Button>
-          </div>
-        </div>
-
-        <Card className="shadow-xs border overflow-hidden">
-          <CardHeader className="py-3 px-4 border-b bg-muted/20">
-            <form onSubmit={handleFilterSubmit} className="flex flex-wrap items-center gap-2.5 text-xs">
+    <>
+      <div className="mooding-list-page mooding-log-list">
+        <form onSubmit={handleFilterSubmit} className="hrd-v2-toolbar hrd-v2-right hrd-v2-log-toolbar">
               <div className="flex items-center gap-1.5">
                 <span className="text-muted-foreground">Dari:</span>
                 <Input
@@ -242,7 +208,8 @@ export function LogsPage() {
                   setAnomalyOnly(!anomalyOnly);
                   setPage(1);
                 }}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium transition-colors ${
+                aria-pressed={anomalyOnly}
+                className={`hrd-v2-wood ${
                   anomalyOnly
                     ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/30'
                     : 'bg-background hover:bg-muted text-muted-foreground'
@@ -252,15 +219,35 @@ export function LogsPage() {
                 <span>Hanya Anomali</span>
               </button>
 
-              <Button type="submit" size="sm" variant="secondary" className="h-8 text-xs">
+              <Button type="submit" size="sm" variant="secondary" className="hrd-v2-wood h-8 text-xs">
                 Terapkan
               </Button>
-            </form>
-          </CardHeader>
-
-          <CardContent className="p-0">
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
+            <Button
+              variant="default"
+              type="button"
+              size="sm"
+              onClick={handleExport}
+              disabled={exporting}
+              className="hrd-v2-wood gap-1.5"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>{exporting ? 'Mengekspor...' : 'Ekspor Excel'}</span>
+            </Button>
+            <Button
+              variant="outline"
+              type="button"
+              size="sm"
+              onClick={fetchLogs}
+              disabled={loading}
+              className="hrd-v2-wood gap-1.5"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>Perbarui Data</span>
+            </Button>
+        </form>
+        <div className="hrd-v2-list-content">
+            <div className="hrd-v2-table-scroll">
+              <table className="hrd-v2-table">
                 <thead className="text-muted-foreground border-b bg-muted/30 uppercase tracking-wider font-semibold">
                   <tr>
                     <th className="py-2.5 px-4">Waktu & Tanggal</th>
@@ -410,7 +397,7 @@ export function LogsPage() {
               </table>
             </div>
 
-            <div className="flex items-center justify-between p-4 border-t text-xs text-muted-foreground">
+            <div className="hrd-v2-pagination">
               <div>Halaman {page} dari {totalPages}</div>
               <div className="flex gap-2">
                 <Button
@@ -433,9 +420,8 @@ export function LogsPage() {
                 </Button>
               </div>
             </div>
-          </CardContent>
-        </Card>
+        </div>
       </div>
-    </HrdLayout>
+    </>
   );
 }

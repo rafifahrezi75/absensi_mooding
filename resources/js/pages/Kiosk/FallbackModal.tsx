@@ -13,7 +13,6 @@ interface FallbackModalProps {
   isOpen: boolean;
   onClose: () => void;
   videoRef: React.RefObject<HTMLVideoElement | null>;
-  selectedType: string;
   locationInfo?: any;
   deviceInfo?: any;
   onSuccess: (result: any) => void;
@@ -23,7 +22,6 @@ export function FallbackModal({
   isOpen,
   onClose,
   videoRef,
-  selectedType,
   locationInfo,
   deviceInfo,
   onSuccess,
@@ -71,7 +69,6 @@ export function FallbackModal({
       kiosk_device_id: deviceInfo?.id || null,
       kiosk_location_id: locationInfo?.id || null,
       work_date: workDate,
-      attendance_type: selectedType,
       recorded_at: recordedAt,
       proof_photo_base64: photoBase64 || null,
     };

@@ -20,6 +20,7 @@
 /public/storage
 /storage/*.key
 /storage/pail
+/storage/mysql-absensi/
 /vendor
 _ide_helper.php
 Homestead.json

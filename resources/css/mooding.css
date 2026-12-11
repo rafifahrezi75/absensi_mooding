@@ -1,0 +1,119 @@
+.mooding-shell { --rail: 50px; --topbar: 44px; height: 100dvh; overflow: hidden; color: #111; background: #f4f5fa; font: 12px 'Arial Narrow', Arial, sans-serif; }
+.mooding-shell button, .mooding-shell input, .mooding-shell select, .mooding-shell textarea { font-family: inherit; }
+.mooding-shell-topbar { position: fixed; inset: 0 0 auto; height: var(--topbar); z-index: 50; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; }
+.mooding-brand-mark { width: 31px; height: 32px; object-fit: contain; }
+.mooding-brand-logo { position: absolute; left: 50%; transform: translateX(-50%); width: 110px; height: 40px; object-fit: contain; pointer-events: none; }
+.mooding-user-menu { display: flex; align-items: center; gap: 10px; color: #cabbff; font-size: 12px; font-weight: 700; }
+.mooding-user-avatar { display: grid; place-items: center; height: 30px; width: 30px; border: 1px solid #cabbff; border-radius: 50%; background: #3180b5; color: white; }
+.mooding-sidebar { position: fixed; top: var(--topbar); bottom: 0; left: 0; z-index: 45; width: var(--rail); background: url('/mooding-ui/sidebar-wood.webp') center/cover; box-shadow: 2px 0 5px #0004; }
+.mooding-sidebar nav { display: flex; flex-direction: column; align-items: center; gap: 5px; padding-top: 12px; }
+.mooding-gem-link { position: relative; width: 32.4px; height: 32.4px; display: grid; place-items: center; isolation: isolate; }
+.mooding-gem { position: relative; z-index: 2; width: 30.4px; height: 30.4px; border-radius: 50%; background: linear-gradient(180deg,var(--gem-rim),var(--gem-base) 47%,var(--gem-dark)); box-shadow: inset 0 1px 1px #fff9ed60,inset 0 -1px 1px #1e110c78,0 2px 3px #1c0c068f; }
+.mooding-gem::before { content: ''; position: absolute; inset: 7%; border-radius: inherit; background: radial-gradient(ellipse 78% 33% at 50% 6%,#fffaf46b 0%,#fffaf434 57%,transparent 100%),radial-gradient(ellipse 26% 60% at 6% 35%,#fff4e422,transparent),radial-gradient(ellipse 54% 20% at 50% 100%,#fff4e125,transparent),linear-gradient(180deg,var(--gem-light),var(--gem-base) 47%,var(--gem-shade) 81%,var(--gem-dark)); box-shadow: 0 0 0 1px #22140e38,inset 0 1px 1px #fff9ea2b,inset 0 -1px 2px #1e110c52; }
+.mooding-gem-link[aria-current]::after { content: ''; position: absolute; inset: 0; border: 2px solid #e41b00; border-radius: 50%; z-index: 4; pointer-events: none; }
+.mooding-gem-caption { position: absolute; z-index: 1; left: 15px; top: 3px; height: 27px; min-width: max-content; display: none; align-items: center; padding: 0 20px 0 27px; border-radius: 0 20px 20px 0; color: #fff8ec; background: linear-gradient(180deg,var(--gem-rim),var(--gem-base) 44%,var(--gem-shade) 76%,var(--gem-dark)); box-shadow: 0 2px 3px #1c0c068f; font-size: 12px; font-weight: 700; text-shadow: 0 1px 2px #000b; }
+.mooding-gem-link:hover .mooding-gem-caption, .mooding-gem-link:focus-visible .mooding-gem-caption { display: flex; }
+.mooding-gem-link:hover .mooding-gem { filter: brightness(1.06); }
+.mooding-main { margin-left: var(--rail); margin-top: var(--topbar); height: calc(100dvh - var(--topbar)); overflow: auto; }
+.mooding-list-page { min-height: 100%; width: 100%; background: #f4f5fa; }
+.mooding-list-surface { display: block; gap: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
+.mooding-toolbar { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; min-height: 42px; padding: 5px 12px; background: #fff; border: 0; border-bottom: 1px solid #dedede; border-radius: 0; color: #333; }
+.mooding-toolbar-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.mooding-toolbar input, .mooding-toolbar select { height: 32px; border: 1px solid #c4c4c4; border-radius: 4px; background: #fff; color: #555; padding: 6px 8px; font-size: 13px; }
+.mooding-toolbar select { min-width: 140px; }
+.mooding-toolbar form { justify-content: flex-end; }
+.mooding-toolbar > .flex.gap-1 { margin-right: auto; }
+.mooding-toolbar > .flex.gap-1 button { color: #783700; border: 1px solid #b59173; border-radius: 4px; }
+.mooding-record-page { min-height: 100%; background: #f4f5fa; }
+.mooding-record-actions { justify-content: space-between; }
+.mooding-record-grid { gap: 4.4px; padding-top: 4px; }
+.mooding-record-page [data-slot=card] { padding: 0; gap: 0; border: 1px solid #b59173; border-radius: 4px; background: #f4f2eb; box-shadow: none; }
+.mooding-record-page [data-slot=card-header] { padding: 7px 10px; background: #e7e1d1; border-bottom: 1px solid #b59173; }
+.mooding-record-page [data-slot=card-title], .mooding-enrollment-page h1 { font-size: 13px; }
+.mooding-record-page [data-slot=card-header] svg { width: 14px; height: 14px; }
+.mooding-record-grid > .space-y-6 > * + * { margin-top: 4px; }
+.mooding-wood-button, .mooding-action-button { position: relative; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; min-width: 32px; min-height: 28px; height: 28px; padding: 0 8px; border-radius: 8px; color: #f1e6db; background: linear-gradient(#ffffff1a,#00000024),url('/mooding-ui/wood-button.jpeg') center/cover; border: 1px solid #c89b6d; box-shadow: inset 0 2px 2px #ffffff40,inset 0 -6px 10px #0000002e,0 8px 14px #00000029; font-size: 12px; font-weight: 400; }
+.mooding-wood-button::before, .mooding-action-button::before { content: ''; position: absolute; left: 5px; right: 5px; top: 2px; height: 42%; border-radius: 999px; background: linear-gradient(#ffffff6b,transparent); pointer-events: none; }
+.mooding-wood-button:hover, .mooding-action-button:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.mooding-wood-button:disabled, .mooding-action-button:disabled { opacity: .6; transform: none; }
+.mooding-list-page table, .mooding-detail-content table { width: 100%; border-collapse: separate; border-spacing: 0; font: 12px 'Arial Narrow',Arial,sans-serif; }
+.mooding-list-page th, .mooding-list-page td, .mooding-detail-content th, .mooding-detail-content td { height: 19px; line-height: 19px; padding: 0 4px; white-space: nowrap; border-right: 1px solid #c9c1ad; border-bottom: 1px solid #c9c1ad; letter-spacing: 0; text-transform: none; color: #111; }
+.mooding-list-page th, .mooding-detail-content th { background: url('/mooding-ui/wood-table.jpg') center/cover; color: #fff3df; text-align: center; font-weight: 700; text-shadow: 0 1px 2px #0007; border-color: #ffffff73; }
+.mooding-list-page tbody tr:nth-child(odd), .mooding-detail-content tbody tr:nth-child(odd) { background: #e7e1d1; }
+.mooding-list-page tbody tr:nth-child(even), .mooding-detail-content tbody tr:nth-child(even) { background: #f4f2eb; }
+.mooding-list-page tbody tr:hover, .mooding-detail-content tbody tr:hover { background: #fff8ea; }
+.mooding-list-page td button { height: 19px; min-height: 19px; padding: 0 4px; font-size: 12px; border-radius: 2px; box-shadow: none; }
+.mooding-list-page td button svg { width: 12px; height: 12px; }
+.mooding-employee-list td:first-child > div { gap: 4px; }
+.mooding-employee-list td:first-child > div > div:first-child { display: none; }
+.mooding-employee-list td:first-child > div > div:last-child, .mooding-employee-list td:nth-child(2) { white-space: nowrap; }
+.mooding-employee-list td:first-child > div > div:last-child > div { display: inline; margin-right: 8px; font-family: inherit; font-size: 12px; }
+.mooding-employee-list td [data-slot=badge] { border: 0; padding: 0; background: transparent; font: inherit; }
+.mooding-employee-list td [data-slot=badge] svg { display: none; }
+.mooding-log-list > .mooding-toolbar { min-height: 38px; }
+.mooding-settings-page > form { padding: 8px; }
+.mooding-settings-page [data-slot=card] { border-radius: 4px; box-shadow: none; }
+.mooding-detail-page { padding: 8px 0 0; min-height: 100%; background: #f4f5fa; }
+.mooding-detail-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 0 5px; min-height: 34px; }
+.mooding-detail-actions button { border: 1px solid #b59173; border-bottom: 0; border-radius: 8px 8px 0 0; height: 34px; background: #f4f2eb; color: #783700; font-size: 12px; }
+.mooding-detail-grid { display: grid; grid-template-columns: minmax(420px,32%) minmax(0,1fr); grid-template-rows: auto 1fr; gap: 0 4.4px; min-height: calc(100dvh - 86px); }
+.mooding-info-panel { grid-column: 1; grid-row: 1 / 3; padding: 14px; background: #f4f2eb; border: 1px solid #b59173; border-radius: 0 8px 0 0; }
+.mooding-info-panel > div { flex-direction: column; align-items: flex-start; gap: 16px; }
+.mooding-info-panel h1 { font-size: 16px; letter-spacing: 0; }
+.mooding-info-panel .flex-wrap { flex-direction: column; align-items: flex-start; gap: 8px; }
+.mooding-info-panel .flex-wrap > span:not([data-slot]) { display: block; }
+.mooding-detail-tabs { grid-column: 2; display: flex; flex-wrap: wrap; align-items: end; gap: 3px; padding: 0 5px; border-bottom: 1px solid #b59173; }
+.mooding-detail-tabs button { height: 34px; padding: 0 10px; border: 1px solid #b59173; border-bottom: 0; border-radius: 8px 8px 0 0; background: #e7e1d1; color: #783700; font-size: 12px; }
+.mooding-detail-tabs button svg { display: none; }
+.mooding-detail-tabs button.font-semibold { background: #f4f2eb; }
+.mooding-detail-content { grid-column: 2; min-width: 0; padding: 12px; background: #f4f2eb; border: 1px solid #b59173; border-top: 0; }
+.mooding-detail-content h2 { font-size: 13px; }
+.mooding-sales-dashboard { min-height: 100%; padding: 0 12px 16px; background: #f7f2eb; color: #6e7b56; font: 12px 'Arial Narrow',Arial,sans-serif; }
+.mooding-sales-toolbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 -12px 12px; padding: 6.4px 12px; background: #eae2d6; border-bottom: 1px solid #b8b8b8; box-shadow: 0 4px 8px #481a1414; }
+.mooding-sales-tools { display: flex; gap: 6px; margin-left: auto; }
+.mooding-sales-toolbar button, .mooding-sales-toolbar a, .mooding-sales-table-tools select { display: inline-flex; align-items: center; min-height: 26px; border: 1px solid #b59173; border-radius: 8px; padding: 0 9px; background: #eee; color: #6e7b56; font-size: 12px; }
+.mooding-sales-toolbar button:disabled { opacity: .45; }
+.mooding-sales-overview { display: grid; grid-template-columns: minmax(0,1fr) 320px; align-items: start; gap: 12.8px; margin-bottom: 12.8px; }
+.mooding-sales-charts { display: grid; gap: 12.8px; }
+.mooding-sales-panel { min-width: 0; overflow: hidden; border: 1px solid #8b9a6e; border-radius: 12px; background: #eee; margin-bottom: 12.8px; }
+.mooding-sales-charts .mooding-sales-panel { margin: 0; }
+.mooding-sales-panel h2 { margin: 0; padding: 6px 10px; border-bottom: 1px solid #8b9a6e; background: #eae2d6; text-align: center; font-size: 12px; font-weight: 700; }
+.mooding-sales-metrics { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 2px 4.8px; }
+.mooding-sales-metric { grid-column: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px; border: 1px solid #8b9a6e; background: #eee; border-radius: 12px; padding: 4px 2px; text-align: center; }
+.mooding-sales-metric strong { font-size: 42.5px; line-height: 1.05; }
+.mooding-sales-metric span { font-size: 11px; font-weight: 700; }
+.mooding-sales-bars { padding: 20px 12px; }
+.mooding-sales-bar-row { display: grid; grid-template-columns: 100px minmax(0,1fr) 32px; gap: 8px; align-items: center; margin: 10px 0; }
+.mooding-sales-bar-track { height: 13px; background: #e2e5de; border-radius: 2px; overflow: hidden; }
+.mooding-sales-bar-track > div { height: 100%; }
+.mooding-sales-table-tools { display: flex; align-items: center; justify-content: space-between; padding: 5px 8px; }
+.mooding-sales-table { width: 100%; border-collapse: collapse; }
+.mooding-sales-table th, .mooding-sales-table td { padding: 4px 8px; border-bottom: 1px solid #c8cebd; text-align: left; white-space: nowrap; font-size: 12px; }
+.mooding-sales-table th { background: #eae2d6; font-weight: 700; }
+.mooding-sales-table a { text-decoration: underline; }
+.mooding-load-error { color: #aa2626; padding: 12px; }
+.mooding-shell :focus-visible { outline: 2px solid #783700; outline-offset: 2px; }
+.mooding-machine-shell { min-height: 100dvh; }
+.mooding-machine-shell [data-machine-hidden='true'], .mooding-machine-shell .mooding-camera-actions { display: none !important; }
+.mooding-machine-content { padding: 8px !important; }
+.mooding-machine-content > div { width: 100%; }
+.mooding-machine-content .mooding-camera-frame { width: min(100%, 1600px); max-width: none; height: calc(100dvh - 72px); aspect-ratio: auto; border-radius: 4px; border-width: 2px; }
+.mooding-machine-content .mooding-camera-frame video { object-fit: cover; }
+@media(max-width: 768px) { .mooding-machine-content .mooding-camera-frame { height: calc(100dvh - 64px); } }
+@media(max-width: 1100px) { .mooding-detail-grid { grid-template-columns: minmax(280px,32%) minmax(0,1fr); } .mooding-sales-overview { grid-template-columns: minmax(0,1fr) 210px; } }
+@media(max-width: 768px) {
+  .mooding-shell { --rail: 44px; }
+  .mooding-user-menu > span:first-child { display: none; }
+  .mooding-gem-link { width: 40px; height: 40px; }
+  .mooding-toolbar, .mooding-toolbar-controls { gap: 8px; }
+  .mooding-toolbar-controls { width: 100%; }
+  .mooding-toolbar-controls form { max-width: none; }
+  .mooding-toolbar input, .mooding-toolbar select { min-height: 40px; max-width: 100%; }
+  .mooding-detail-grid { display: flex; flex-direction: column; gap: 8px; }
+  .mooding-detail-content { padding: 8px; }
+  .mooding-detail-tabs button { height: 40px; }
+  .mooding-sales-overview { grid-template-columns: 1fr; }
+  .mooding-sales-metric { grid-column: auto; }
+  .mooding-sales-toolbar button, .mooding-sales-toolbar a { min-height: 36px; }
+  .mooding-sales-bar-row { grid-template-columns: 85px minmax(0,1fr) 24px; }
+}

@@ -1,6 +1,7 @@
+import { HrdDetailLayout } from '@/layouts/HrdDetailLayout';
+import { useHrdActive, useHrdBack, useHrdTitle } from '@/layouts/HrdLayout';
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { HrdLayout } from '@/layouts/HrdLayout';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -8,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import {
   ArrowLeft,
+  X,
   ScanFace,
   KeyRound,
   RefreshCw,
@@ -40,10 +42,13 @@ export function EmployeeDetailPage() {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const back = useHrdBack();
+  const active = useHrdActive();
 
   const initialTabParam = searchParams.get('tab');
   const [loading, setLoading] = useState<boolean>(true);
   const [data, setData] = useState<any>(null);
+  useHrdTitle(data?.employee?.nama_karyawan ? `Detail Karyawan - ${data.employee.nama_karyawan}` : undefined);
   const [activeTab, setActiveTab] = useState<'faces' | 'attendances' | 'profile'>(
     initialTabParam === 'attendances' || initialTabParam === 'profile' ? initialTabParam : 'faces'
   );
@@ -71,6 +76,7 @@ export function EmployeeDetailPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const profileCameraRef = useRef<HTMLVideoElement | null>(null);
   const profileStreamRef = useRef<MediaStream | null>(null);
+  const profileCameraRequest = useRef(0);
 
   useEffect(() => {
     const tabParam = searchParams.get('tab');
@@ -80,30 +86,35 @@ export function EmployeeDetailPage() {
   }, [searchParams]);
 
   useEffect(() => {
-    fetchDetail();
+    if (!active) { setPhotoModalOpen(false); return; }
+    fetchDetail(Boolean(data));
     axios.get('/api/hrd/master-data').then((response) => setMasterData(response.data)).catch(() => {});
     return () => {
       stopProfileCamera();
     };
-  }, [id]);
+  }, [id, active]);
 
   const startProfileCamera = async () => {
+    stopProfileCamera();
+    const request = profileCameraRequest.current;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 640 }, height: { ideal: 640 }, facingMode: 'user' },
         audio: false,
       });
+      if (request !== profileCameraRequest.current) { stream.getTracks().forEach(track => track.stop()); return; }
       profileStreamRef.current = stream;
       if (profileCameraRef.current) {
         profileCameraRef.current.srcObject = stream;
-        profileCameraRef.current.play();
+        profileCameraRef.current.play().catch(() => {});
       }
     } catch (err) {
-      toast.error('Tidak dapat mengakses kamera');
+      if (request === profileCameraRequest.current) toast.error('Tidak dapat mengakses kamera');
     }
   };
 
   const stopProfileCamera = () => {
+    profileCameraRequest.current += 1;
     if (profileStreamRef.current) {
       profileStreamRef.current.getTracks().forEach((t) => t.stop());
       profileStreamRef.current = null;
@@ -194,19 +205,19 @@ export function EmployeeDetailPage() {
     }
   };
 
-  const fetchDetail = async () => {
+  const fetchDetail = async (preserveAssignment = false) => {
     if (!id) return;
-    setLoading(true);
+    if (!preserveAssignment) setLoading(true);
     try {
       const res = await axios.get(`/api/hrd/employees/${id}`);
       setData(res.data);
-      setAssignment({
+      if (!preserveAssignment) setAssignment({
         shift_snapshot_id: res.data.employee.shift_snapshot_id ? String(res.data.employee.shift_snapshot_id) : '',
         business_entity_id: res.data.employee.business_entity_id ? String(res.data.employee.business_entity_id) : '',
       });
     } catch (err) {
       toast.error('Gagal mengambil data detail karyawan');
-      navigate('/hrd/employees');
+      back('/hrd/employees');
     } finally {
       setLoading(false);
     }
@@ -322,25 +333,25 @@ export function EmployeeDetailPage() {
 
   if (loading) {
     return (
-      <HrdLayout>
+      <>
         <div className="py-24 flex flex-col items-center justify-center gap-3 text-muted-foreground text-xs">
           <RefreshCw className="h-7 w-7 animate-spin text-primary" />
           <span>Memuat rincian data karyawan & foto biometrik...</span>
         </div>
-      </HrdLayout>
+      </>
     );
   }
 
   if (!data?.employee) {
     return (
-      <HrdLayout>
+      <>
         <div className="py-16 text-center space-y-4">
           <p className="text-sm text-muted-foreground">Karyawan tidak ditemukan</p>
-          <Button variant="outline" onClick={() => navigate('/hrd/employees')}>
+          <Button variant="outline" onClick={() => back('/hrd/employees')}>
             Kembali ke Daftar Karyawan
           </Button>
         </div>
-      </HrdLayout>
+      </>
     );
   }
 
@@ -353,167 +364,32 @@ export function EmployeeDetailPage() {
   const visibleFaces = primaryEmbeddings.length > 0 ? primaryEmbeddings : allEmbeddings;
 
   return (
-    <HrdLayout>
-      <div className="space-y-6 max-w-7xl mx-auto">
-        <div className="flex items-center justify-between">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => navigate('/hrd/employees')}
-            className="gap-1.5 text-xs text-muted-foreground hover:text-foreground -ml-2"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span>Kembali ke Daftar Karyawan</span>
-          </Button>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-9 text-xs gap-1.5"
-              onClick={() => {
-                setPhotoPreview(profilePhotoUrl);
-                setSelectedFile(null);
-                setPhotoMode('upload');
-                setPhotoModalOpen(true);
-              }}
-            >
-              <Camera className="h-4 w-4 text-sky-600" />
-              <span>{profilePhotoUrl ? 'Ubah Foto Profil' : 'Unggah Foto Profil'}</span>
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-9 text-xs gap-1.5"
-              onClick={() => goToFaceEnrollPage(data.employee.has_biometric ? 'replace' : 'add')}
-            >
-              <ScanFace className="h-4 w-4 text-primary" />
-              <span>{data.employee.has_biometric ? 'Ubah Wajah' : 'Daftarkan Wajah'}</span>
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-9 text-xs gap-1.5 text-amber-700 dark:text-amber-300 hover:text-amber-800"
-              onClick={() => {
-                setNewPin('');
-                setPinModalOpen(true);
-              }}
-            >
-              <KeyRound className="h-4 w-4" />
-              <span>Atur PIN</span>
-            </Button>
-          </div>
-        </div>
-
-        <div className="rounded-xl border bg-card shadow-xs overflow-hidden">
-          <div className="p-6 bg-muted/40 flex flex-col md:flex-row md:items-center justify-between gap-6 border-b">
-            <div className="flex items-center gap-5">
-              <div
-                className="relative w-20 h-20 rounded-2xl overflow-hidden bg-muted flex items-center justify-center shrink-0 border-2 border-primary/20 shadow-md cursor-pointer group"
-                onClick={() => {
-                  setPhotoPreview(profilePhotoUrl);
-                  setSelectedFile(null);
-                  setPhotoMode('upload');
-                  setPhotoModalOpen(true);
-                }}
-                title="Klik untuk mengubah foto profil"
-              >
-                {profilePhotoUrl ? (
-                  <>
-                    <img
-                      src={profilePhotoUrl}
-                      alt={data.employee.nama_karyawan}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                    <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center text-white gap-1 text-[10px] font-medium">
-                      <Camera className="h-5 w-5" />
-                      <span>Ubah Foto</span>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <span className="font-bold text-2xl text-muted-foreground group-hover:hidden">
-                      {data.employee.nama_karyawan?.slice(0, 2).toUpperCase() || 'EM'}
-                    </span>
-                    <div className="absolute inset-0 bg-primary/10 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center text-primary gap-1 text-[10px] font-medium">
-                      <Camera className="h-5 w-5" />
-                      <span>Unggah</span>
-                    </div>
-                  </>
-                )}
-              </div>
-
-              <div className="space-y-1">
-                <div className="flex items-center gap-3">
-                  <h1 className="text-2xl font-bold tracking-tight text-foreground">
-                    {data.employee.nama_karyawan}
-                  </h1>
-                  <Badge variant="outline" className="bg-emerald-500/10 text-emerald-600 border-emerald-500/20 text-xs">
-                    Aktif
-                  </Badge>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                  <span className="font-mono font-medium text-foreground">ID: {data.employee.id_karyawan}</span>
-                  <span>•</span>
-                  <span>NIK: {data.employee.nomor_induk || '-'}</span>
-                  <span>•</span>
-                  <span>Jabatan: {data.employee.jabatan || 'Staf'}</span>
-                  {data.location && (
-                    <>
-                      <span>•</span>
-                      <span>Cabang: {data.location.location_name}</span>
-                    </>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 pt-1.5">
-                  {data.employee.has_biometric ? (
-                    <Badge variant="outline" className="gap-1 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20 text-xs py-1">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      <span>{visibleFaces.length} Foto Wajah Terdaftar (InsightFace 512D)</span>
-                    </Badge>
-                  ) : (
-                    <Badge variant="outline" className="gap-1 bg-amber-500/10 text-amber-600 border-amber-500/20 text-xs py-1">
-                      <AlertCircle className="h-3.5 w-3.5" />
-                      <span>Belum Terdaftar Biometrik</span>
-                    </Badge>
-                  )}
-
-                  {data.employee.biometric_consent_at ? (
-                    <Badge variant="outline" className="gap-1 bg-blue-500/10 text-blue-600 border-blue-500/20 text-xs py-1">
-                      <FileCheck2 className="h-3.5 w-3.5" />
-                      <span>Konsen PDP: {data.employee.biometric_consent_at}</span>
-                    </Badge>
-                  ) : (
-                    <Badge variant="outline" className="gap-1 bg-muted text-muted-foreground text-xs py-1">
-                      <span>Belum Ada Konsen PDP</span>
-                    </Badge>
-                  )}
-
-                  {data.employee.has_pin ? (
-                    <Badge variant="outline" className="gap-1 bg-purple-500/10 text-purple-600 border-purple-500/20 text-xs py-1">
-                      <KeyRound className="h-3.5 w-3.5" />
-                      <span>PIN Aktif</span>
-                    </Badge>
-                  ) : (
-                    <Badge variant="outline" className="gap-1 bg-muted text-muted-foreground text-xs py-1">
-                      <span>PIN Belum Dibuat</span>
-                    </Badge>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex border-b text-xs font-medium px-6 bg-muted/10">
+    <>
+      <HrdDetailLayout title="Informasi Karyawan" actions={<>
+        <button type="button" className="hrd-v2-wood hrd-v2-icon" title="Tutup detail" aria-label="Tutup detail" onClick={() => back('/hrd/employees')}><X size={20}/></button>
+        <button type="button" className="hrd-v2-wood hrd-v2-icon" title="Ubah foto profil" aria-label="Ubah foto profil" onClick={() => { setPhotoPreview(profilePhotoUrl); setSelectedFile(null); setPhotoMode('upload'); setPhotoModalOpen(true); }}><Camera size={20}/></button>
+        <button type="button" className="hrd-v2-wood hrd-v2-icon" title="Ubah wajah" aria-label="Ubah wajah" onClick={() => goToFaceEnrollPage(data.employee.has_biometric ? 'replace' : 'add')}><ScanFace size={20}/></button>
+        <button type="button" className="hrd-v2-wood hrd-v2-icon" title="Atur PIN" aria-label="Atur PIN" onClick={() => { setNewPin(''); setPinModalOpen(true); }}><KeyRound size={20}/></button>
+      </>} info={<div className="hrd-v2-employee-info">
+        <button type="button" className="hrd-v2-profile-photo" title="Ubah foto profil" onClick={() => { setPhotoPreview(profilePhotoUrl); setSelectedFile(null); setPhotoMode('upload'); setPhotoModalOpen(true); }}>{profilePhotoUrl ? <img src={profilePhotoUrl} alt="Foto profil"/> : <span>{data.employee.nama_karyawan?.slice(0, 2).toUpperCase() || 'EM'}</span>}</button>
+        <dl className="hrd-v2-info-grid">
+          {[["ID Karyawan",data.employee.id_karyawan],["NIK",data.employee.nomor_induk],["Nama Karyawan",data.employee.nama_karyawan],["Jabatan",data.employee.jabatan],["Cabang",data.location?.location_name]].map(([label,value]) => <React.Fragment key={label}><dt>{label}</dt><span>:</span><dd>{value || '-'}</dd></React.Fragment>)}
+        </dl>
+        <div className="hrd-v2-info-section">Biometrik & Keamanan</div>
+        <dl className="hrd-v2-info-grid">
+          <dt>Status Biometrik</dt><span>:</span><dd>{data.employee.has_biometric ? `${visibleFaces.length} Foto Wajah Terdaftar` : 'Belum Terdaftar'}</dd>
+          <dt>Persetujuan PDP</dt><span>:</span><dd>{data.employee.biometric_consent_at || 'Belum Ada'}</dd>
+          <dt>PIN</dt><span>:</span><dd>{data.employee.has_pin ? 'Aktif' : 'Belum Dibuat'}</dd>
+        </dl>
+      </div>} workspace={<div className="hrd-employee-workspace"><div className="hrd-v2-workspace-title">DETAIL KARYAWAN</div><div className="hrd-v2-workspace-tabs" aria-label="Detail karyawan">
             <button
               type="button"
               onClick={() => setActiveTab('faces')}
+              aria-pressed={activeTab === 'faces'}
               className={`flex items-center gap-2 py-3 px-4 border-b-2 transition-colors ${
                 activeTab === 'faces'
-                  ? 'border-primary text-primary font-semibold'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
+                  ? 'border-[#f4df68] bg-[#F4F2EB] text-[#783700] font-semibold'
+                  : 'border-transparent text-[#fff3df] hover:bg-white/10'
               }`}
             >
               <ScanFace className="h-4 w-4" />
@@ -522,10 +398,11 @@ export function EmployeeDetailPage() {
             <button
               type="button"
               onClick={() => setActiveTab('attendances')}
+              aria-pressed={activeTab === 'attendances'}
               className={`flex items-center gap-2 py-3 px-4 border-b-2 transition-colors ${
                 activeTab === 'attendances'
-                  ? 'border-primary text-primary font-semibold'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
+                  ? 'border-[#f4df68] bg-[#F4F2EB] text-[#783700] font-semibold'
+                  : 'border-transparent text-[#fff3df] hover:bg-white/10'
               }`}
             >
               <History className="h-4 w-4" />
@@ -534,10 +411,11 @@ export function EmployeeDetailPage() {
             <button
               type="button"
               onClick={() => setActiveTab('profile')}
+              aria-pressed={activeTab === 'profile'}
               className={`flex items-center gap-2 py-3 px-4 border-b-2 transition-colors ${
                 activeTab === 'profile'
-                  ? 'border-primary text-primary font-semibold'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
+                  ? 'border-[#f4df68] bg-[#F4F2EB] text-[#783700] font-semibold'
+                  : 'border-transparent text-[#fff3df] hover:bg-white/10'
               }`}
             >
               <Building2 className="h-4 w-4" />
@@ -545,7 +423,7 @@ export function EmployeeDetailPage() {
             </button>
           </div>
 
-          <div className="p-6">
+          <div className="hrd-v2-workspace-content">
             {activeTab === 'faces' && (
               <div className="space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1042,11 +920,9 @@ export function EmployeeDetailPage() {
                 </Card>
               </div>
             )}
-          </div>
-        </div>
-      </div>
+          </div></div>} />
 
-      <Dialog open={deleteTarget !== null} onOpenChange={() => !deletingFace && setDeleteTarget(null)}>
+      <Dialog open={active && deleteTarget !== null} onOpenChange={() => !deletingFace && setDeleteTarget(null)}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-destructive flex items-center gap-2">
@@ -1090,7 +966,7 @@ export function EmployeeDetailPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={lightboxImage !== null} onOpenChange={() => setLightboxImage(null)}>
+      <Dialog open={active && lightboxImage !== null} onOpenChange={() => setLightboxImage(null)}>
         <DialogContent className="sm:max-w-2xl p-4">
           <DialogHeader className="pb-2">
             <DialogTitle className="text-sm font-semibold truncate">
@@ -1109,7 +985,7 @@ export function EmployeeDetailPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={pinModalOpen} onOpenChange={setPinModalOpen}>
+      <Dialog open={active && pinModalOpen} onOpenChange={setPinModalOpen}>
         <DialogContent className="sm:max-w-xs">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
@@ -1150,7 +1026,7 @@ export function EmployeeDetailPage() {
       </Dialog>
 
       <Dialog
-        open={photoModalOpen}
+        open={active && photoModalOpen}
         onOpenChange={(open) => {
           if (!open) {
             stopProfileCamera();
@@ -1338,6 +1214,6 @@ export function EmployeeDetailPage() {
           </div>
         </DialogContent>
       </Dialog>
-    </HrdLayout>
+    </>
   );
 }

@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 interface KioskLayoutProps {
   children: React.ReactNode;
   locationInfo?: any;
+  machineMode?: boolean;
   onOpenHrdModal?: () => void;
   onCloseHrdModal?: () => void;
 }
@@ -20,6 +21,7 @@ interface KioskLayoutProps {
 export function KioskLayout({
   children,
   locationInfo,
+  machineMode = false,
   onOpenHrdModal,
   onCloseHrdModal,
 }: KioskLayoutProps) {
@@ -151,23 +153,21 @@ export function KioskLayout({
   };
 
   return (
-    <div className="flex flex-col min-h-screen bg-background text-foreground select-none">
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b bg-card/90 px-4 py-2.5 backdrop-blur-md shadow-xs">
+    <div className={`mooding-kiosk-shell ${machineMode ? 'mooding-machine-shell' : ''} flex min-h-screen select-none flex-col text-foreground`}>
+      <header className="mooding-topbar sticky top-0 z-30 flex h-14 items-center justify-between px-3 shadow-md">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={openHrdPinModal}
-            className="flex items-center gap-2.5 px-3 py-1.5 rounded-lg hover:bg-muted transition-colors text-left focus:outline-none"
+            className="flex items-center gap-2.5 px-2 py-1 text-left text-white transition-colors hover:bg-white/10 focus:outline-none"
             title="Klik untuk membuka panel HRD"
           >
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold shadow-xs">
-              <Shield className="h-5 w-5" />
-            </div>
+            <img src="/mooding-ui/mooding-mark.png" className="h-9 w-10 object-contain" alt="Mooding" />
             <div>
               <div className="text-sm font-semibold tracking-tight">
                 {locationInfo?.location_name || 'Terminal Kiosk Absensi'}
               </div>
-              <div className="text-xs text-muted-foreground flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 text-xs text-white/75">
                 <span>{locationInfo?.kota || 'Cabang Utama'}</span>
                 <span>•</span>
                 <span className="capitalize">{locationInfo?.location_type || 'Kiosk'}</span>
@@ -176,13 +176,15 @@ export function KioskLayout({
           </button>
         </div>
 
+        <img src="/mooding-ui/mooding-logo.png" className="pointer-events-none absolute left-1/2 h-12 max-w-40 -translate-x-1/2 object-contain" alt="Mooding" />
+
         <div className="flex items-center gap-4">
           <div className="hidden sm:flex flex-col items-end">
-            <div className="flex items-center gap-1.5 font-mono text-base font-bold tabular-nums">
-              <Clock className="h-4 w-4 text-primary" />
+            <div className="flex items-center gap-1.5 font-mono text-base font-bold tabular-nums text-white">
+              <Clock className="h-4 w-4 text-[#f4df68]" />
               <span>{currentTime} WIB</span>
             </div>
-            <div className="text-xs text-muted-foreground">{currentDate}</div>
+            <div className="text-xs text-white/70">{currentDate}</div>
           </div>
 
           <div className="flex items-center gap-2">
@@ -211,6 +213,7 @@ export function KioskLayout({
             )}
 
             <Button
+              data-machine-hidden={machineMode ? 'true' : undefined}
               variant="ghost"
               size="icon"
               className="h-8 w-8 rounded-full"
@@ -221,6 +224,7 @@ export function KioskLayout({
             </Button>
 
             <Button
+              data-machine-hidden={machineMode ? 'true' : undefined}
               variant="outline"
               size="sm"
               className="gap-1.5 text-xs font-medium h-8"
@@ -233,7 +237,7 @@ export function KioskLayout({
         </div>
       </header>
 
-      <main className="flex-1 flex flex-col">{children}</main>
+      <main className="m-1 flex flex-1 flex-col border border-[#7c310d] bg-[#eef0f5] shadow-inner">{children}</main>
 
       <Dialog open={isPinModalOpen} onOpenChange={closeHrdPinModal}>
         <DialogContent className="sm:max-w-md">

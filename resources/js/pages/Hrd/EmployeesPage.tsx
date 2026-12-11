@@ -1,9 +1,7 @@
+import { useHrdActive } from '@/layouts/HrdLayout';
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { HrdLayout } from '@/layouts/HrdLayout';
-import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import {
   Search,
@@ -11,13 +9,13 @@ import {
   CheckCircle2,
   AlertCircle,
   FileCheck2,
-  Eye,
 } from 'lucide-react';
 import axios from 'axios';
 import { toast } from 'sonner';
 
 export function EmployeesPage() {
   const navigate = useNavigate();
+  const active = useHrdActive();
   const [employees, setEmployees] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [search, setSearch] = useState<string>('');
@@ -27,8 +25,8 @@ export function EmployeesPage() {
   const [syncingMaster, setSyncingMaster] = useState<boolean>(false);
 
   useEffect(() => {
-    fetchEmployees();
-  }, [page, filterBio]);
+    if (active) fetchEmployees();
+  }, [page, filterBio, active]);
 
   const fetchEmployees = async () => {
     setLoading(true);
@@ -49,8 +47,8 @@ export function EmployeesPage() {
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setPage(1);
-    fetchEmployees();
+    if (page === 1) fetchEmployees();
+    else setPage(1);
   };
 
   const handleSyncMaster = async () => {
@@ -67,148 +65,22 @@ export function EmployeesPage() {
   };
 
   return (
-    <HrdLayout>
-      <div className="space-y-6 max-w-7xl mx-auto">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Karyawan & Biometrik</h1>
-            <p className="text-xs text-muted-foreground">
-              Kelola profil, ubah wajah, dan atur PIN darurat melalui halaman detail karyawan.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Button
-              variant="default"
-              size="sm"
-              onClick={handleSyncMaster}
-              disabled={syncingMaster}
-              className="gap-1.5 text-xs h-9"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncingMaster ? 'animate-spin' : ''}`} />
-              <span>Sinkron dari Aplikasi Utama</span>
-            </Button>
-          </div>
-        </div>
-
-        <Card className="shadow-xs border overflow-hidden">
-          <CardHeader className="py-3 px-4 border-b bg-muted/20">
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-              <form onSubmit={handleSearchSubmit} className="flex items-center gap-2 max-w-sm w-full">
-                <div className="relative w-full">
-                  <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    placeholder="Cari nama, ID, jabatan..."
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    className="pl-8 h-9 text-xs"
-                  />
-                </div>
-                <Button type="submit" size="sm" variant="secondary" className="h-9 text-xs px-3">
-                  Cari
-                </Button>
-              </form>
-
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-muted-foreground">Status Wajah:</span>
-                <div className="flex rounded-md border p-0.5 bg-muted/40 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFilterBio('all');
-                      setPage(1);
-                    }}
-                    className={`px-2.5 py-1 rounded-sm font-medium transition-colors ${
-                      filterBio === 'all' ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground'
-                    }`}
-                  >
-                    Semua
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFilterBio('yes');
-                      setPage(1);
-                    }}
-                    className={`px-2.5 py-1 rounded-sm font-medium transition-colors ${
-                      filterBio === 'yes' ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground'
-                    }`}
-                  >
-                    Terdaftar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFilterBio('no');
-                      setPage(1);
-                    }}
-                    className={`px-2.5 py-1 rounded-sm font-medium transition-colors ${
-                      filterBio === 'no' ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground'
-                    }`}
-                  >
-                    Belum
-                  </button>
-                </div>
-              </div>
-            </div>
-          </CardHeader>
-
-          <CardContent className="p-0">
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
-                <thead className="text-muted-foreground border-y bg-muted/30 uppercase tracking-wider font-semibold">
-                  <tr>
-                    <th className="py-2.5 px-4">Karyawan</th>
-                    <th className="py-2.5 px-4">ID & Jabatan</th>
-                    <th className="py-2.5 px-4">Shift Kerja</th>
-                    <th className="py-2.5 px-4">Status Biometrik</th>
-                    <th className="py-2.5 px-4">Persetujuan (UU PDP)</th>
-                    <th className="py-2.5 px-4 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {loading ? (
-                    <tr>
-                      <td colSpan={6} className="py-8 text-center text-muted-foreground">
-                        Memuat data karyawan...
-                      </td>
-                    </tr>
-                  ) : employees.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="py-8 text-center text-muted-foreground">
-                        Tidak ada data karyawan ditemukan
-                      </td>
-                    </tr>
-                  ) : (
-                    employees.map((emp) => (
-                      <tr key={emp.id} className="hover:bg-muted/30">
-                        <td className="py-3 px-4 font-semibold text-foreground">
-                          <div className="flex items-center gap-3">
-                            <div className="relative w-9 h-9 rounded-full overflow-hidden bg-muted flex items-center justify-center shrink-0 border">
-                              {emp.profile_photo_url ? (
-                                <img
-                                  src={emp.profile_photo_url}
-                                  alt={emp.nama_karyawan}
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                <span className="font-bold text-xs text-muted-foreground">
-                                  {emp.nama_karyawan ? emp.nama_karyawan.slice(0, 2).toUpperCase() : 'EM'}
-                                </span>
-                              )}
-                            </div>
-                            <div>
-                              <div className="font-medium text-foreground">{emp.nama_karyawan}</div>
-                              <div className="text-[10px] text-muted-foreground font-mono">
-                                NIK: {emp.nomor_induk || '-'}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="font-mono font-medium">{emp.id_karyawan}</div>
-                          <div className="text-[10px] text-muted-foreground">{emp.jabatan || '-'}</div>
-                        </td>
+    <>
+      <div className="mooding-list-page mooding-employee-list">
+        <form className="hrd-v2-toolbar hrd-v2-right" onSubmit={handleSearchSubmit}>
+          <button type="button" className="hrd-v2-wood hrd-v2-icon" onClick={handleSyncMaster} disabled={syncingMaster} title="Sinkron karyawan" aria-label="Sinkron karyawan"><RefreshCw size={20} className={syncingMaster ? 'animate-spin' : ''} /></button>
+          <select aria-label="Status wajah" value={filterBio} onChange={event => { setFilterBio(event.target.value); setPage(1); }}><option value="all">Semua Status Wajah</option><option value="yes">Wajah Terdaftar</option><option value="no">Belum Terdaftar</option></select>
+          <input type="search" className="hrd-v2-search" aria-label="Cari karyawan" placeholder="Cari nama, ID, jabatan..." value={search} onChange={event => setSearch(event.target.value)} />
+          <button type="submit" className="hrd-v2-wood hrd-v2-icon" title="Cari" aria-label="Cari"><Search size={18}/></button>
+        </form>
+        <div className="hrd-v2-list-content">
+            <div className="hrd-v2-table-scroll">
+              <table className="hrd-v2-table hrd-v2-employee-table">
+                <thead><tr><th>No</th><th>ID Karyawan</th><th>NIK</th><th>Nama Karyawan</th><th>Jabatan</th><th>Shift Kerja</th><th>Status Biometrik</th><th>Persetujuan (UU PDP)</th></tr></thead>
+                <tbody>
+                  {loading ? <tr><td colSpan={8} className="text-center">Memuat data karyawan...</td></tr> : employees.length === 0 ? <tr><td colSpan={8} className="text-center">Tidak ada data karyawan ditemukan</td></tr> : employees.map((emp, index) => (
+                      <tr key={emp.id} className="hrd-v2-click-row" tabIndex={0} onClick={() => navigate(`/hrd/employees/${emp.id}`)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); navigate(`/hrd/employees/${emp.id}`); } }}>
+                        <td>{(page - 1) * 10 + index + 1}</td><td>{emp.id_karyawan || '-'}</td><td>{emp.nomor_induk || '-'}</td><td>{emp.nama_karyawan || '-'}</td><td>{emp.jabatan || '-'}</td>
                         <td className="py-3 px-4">
                           <span className="font-medium">{emp.shift_name}</span>
                         </td>
@@ -235,27 +107,13 @@ export function EmployeesPage() {
                             <span className="text-[11px]">-</span>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-right">
-                          <div className="flex items-center justify-end">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="h-9 px-3 gap-1.5 text-xs"
-                              onClick={() => navigate(`/hrd/employees/${emp.id}`)}
-                            >
-                              <Eye className="h-3.5 w-3.5 text-primary" />
-                              <span>Detail</span>
-                            </Button>
-                          </div>
-                        </td>
                       </tr>
-                    ))
-                  )}
+                    ))}
                 </tbody>
               </table>
             </div>
 
-            <div className="flex items-center justify-between p-4 border-t text-xs text-muted-foreground">
+            <div className="hrd-v2-pagination">
               <div>Halaman {page} dari {totalPages}</div>
               <div className="flex gap-2">
                 <Button
@@ -278,9 +136,8 @@ export function EmployeesPage() {
                 </Button>
               </div>
             </div>
-          </CardContent>
-        </Card>
+        </div>
       </div>
-    </HrdLayout>
+    </>
   );
 }

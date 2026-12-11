@@ -1,6 +1,6 @@
+import { useHrdActive, useHrdBack, useHrdTitle } from '@/layouts/HrdLayout';
 import React, { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { HrdLayout } from '@/layouts/HrdLayout';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -74,7 +74,8 @@ const REQUIRED_POSES: PoseSpec[] = [
 export function EmployeeFaceEnrollPage() {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
+  const back = useHrdBack();
+  const active = useHrdActive();
 
   const replaceEmbeddingId = searchParams.get('replace_embedding_id');
   const requestedPose = searchParams.get('pose') as PoseKey | null;
@@ -91,6 +92,7 @@ export function EmployeeFaceEnrollPage() {
 
   const [loadingEmployee, setLoadingEmployee] = useState<boolean>(true);
   const [employee, setEmployee] = useState<any>(null);
+  useHrdTitle(employee ? `Wajah - ${employee.nama_karyawan}` : undefined);
   const [locationName, setLocationName] = useState<string | null>(null);
 
   const [cameraReady, setCameraReady] = useState<boolean>(false);
@@ -110,6 +112,7 @@ export function EmployeeFaceEnrollPage() {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const cameraRequest = useRef(0);
 
   useEffect(() => {
     fetchEmployee();
@@ -117,14 +120,14 @@ export function EmployeeFaceEnrollPage() {
   }, [id]);
 
   useEffect(() => {
-    if (!loadingEmployee && employee) {
+    if (active && !loadingEmployee && employee) {
       startCamera();
     }
 
     return () => {
       stopCamera();
     };
-  }, [loadingEmployee, employee]);
+  }, [loadingEmployee, employee, active]);
 
   const fetchEmployee = async () => {
     if (!id) return;
@@ -140,7 +143,7 @@ export function EmployeeFaceEnrollPage() {
       }
     } catch {
       toast.error('Gagal memuat data karyawan');
-      navigate('/hrd/employees');
+      back('/hrd/employees');
     } finally {
       setLoadingEmployee(false);
     }
@@ -154,6 +157,7 @@ export function EmployeeFaceEnrollPage() {
 
   const startCamera = async () => {
     stopCamera();
+    const request = cameraRequest.current;
     setCameraReady(false);
     setCameraError(null);
 
@@ -167,6 +171,7 @@ export function EmployeeFaceEnrollPage() {
         video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
         audio: false,
       });
+      if (request !== cameraRequest.current) { stream.getTracks().forEach(track => track.stop()); return; }
       streamRef.current = stream;
 
       if (videoRef.current) {
@@ -174,17 +179,17 @@ export function EmployeeFaceEnrollPage() {
         videoRef.current.onloadedmetadata = () => {
           videoRef.current
             ?.play()
-            .then(() => setCameraReady(true))
-            .catch(() => setCameraReady(true));
+            .then(() => { if (request === cameraRequest.current) setCameraReady(true); })
+            .catch(() => { if (request === cameraRequest.current) setCameraReady(true); });
         };
         videoRef.current
           ?.play()
-          .then(() => setCameraReady(true))
-          .catch(() => setCameraReady(true));
+          .then(() => { if (request === cameraRequest.current) setCameraReady(true); })
+          .catch(() => { if (request === cameraRequest.current) setCameraReady(true); });
       }
 
       setTimeout(() => {
-        if (streamRef.current?.active && !cameraReady) {
+        if (request === cameraRequest.current && streamRef.current?.active && !cameraReady) {
           if (videoRef.current && !videoRef.current.srcObject) {
             videoRef.current.srcObject = streamRef.current;
           }
@@ -193,11 +198,12 @@ export function EmployeeFaceEnrollPage() {
         }
       }, 750);
     } catch (err: any) {
-      setCameraError(err?.message || 'Kamera tidak dapat diakses atau sedang dipakai aplikasi lain');
+      if (request === cameraRequest.current) setCameraError(err?.message || 'Kamera tidak dapat diakses atau sedang dipakai aplikasi lain');
     }
   };
 
   const stopCamera = () => {
+    cameraRequest.current += 1;
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => {
         track.stop();
@@ -205,6 +211,7 @@ export function EmployeeFaceEnrollPage() {
       streamRef.current = null;
     }
     if (videoRef.current) {
+      videoRef.current.onloadedmetadata = null;
       videoRef.current.srcObject = null;
     }
     setCameraReady(false);
@@ -410,7 +417,7 @@ export function EmployeeFaceEnrollPage() {
             : `Paket 3 foto wajah ${employee.nama_karyawan} berhasil disimpan`
         );
         stopCamera();
-        navigate(`/hrd/employees/${employee.id}?tab=faces`);
+        back(`/hrd/employees/${employee.id}?tab=faces`);
       }
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Gagal menyimpan data biometrik wajah');
@@ -421,37 +428,37 @@ export function EmployeeFaceEnrollPage() {
 
   if (loadingEmployee) {
     return (
-      <HrdLayout>
+      <>
         <div className="py-24 flex flex-col items-center justify-center gap-3 text-muted-foreground text-xs">
           <RefreshCw className="h-7 w-7 animate-spin text-primary" />
           <span>Menyiapkan halaman perekaman biometrik wajah...</span>
         </div>
-      </HrdLayout>
+      </>
     );
   }
 
   if (!employee) {
     return (
-      <HrdLayout>
+      <>
         <div className="py-16 text-center space-y-4">
           <p className="text-sm text-muted-foreground">Data karyawan tidak ditemukan</p>
-          <Button variant="outline" onClick={() => navigate('/hrd/employees')}>
+          <Button variant="outline" onClick={() => back('/hrd/employees')}>
             Kembali ke Daftar Karyawan
           </Button>
         </div>
-      </HrdLayout>
+      </>
     );
   }
 
   return (
-    <HrdLayout>
-      <div className="space-y-5 max-w-6xl mx-auto pb-8">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <>
+      <div className="mooding-record-page mooding-enrollment-page">
+        <div className="mooding-toolbar mooding-record-actions">
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            onClick={() => navigate(`/hrd/employees/${employee.id}?tab=faces`)}
+            onClick={() => back(`/hrd/employees/${employee.id}?tab=faces`)}
             className="gap-1.5 text-xs text-muted-foreground hover:text-foreground -ml-2 w-fit min-h-9"
           >
             <ArrowLeft className="h-4 w-4" />
@@ -562,7 +569,7 @@ export function EmployeeFaceEnrollPage() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="mooding-record-grid grid grid-cols-1 lg:grid-cols-12 items-start">
           <Card className="lg:col-span-7 shadow-xs border">
             <CardHeader className="pb-3 space-y-2">
               <div>
@@ -621,12 +628,13 @@ export function EmployeeFaceEnrollPage() {
                   ref={(el) => {
                     videoRef.current = el;
                     if (el && streamRef.current && el.srcObject !== streamRef.current) {
+                      const request = cameraRequest.current;
                       el.srcObject = streamRef.current;
                       el.onloadedmetadata = () => {
-                        el.play().then(() => setCameraReady(true)).catch(() => setCameraReady(true));
+                        el.play().then(() => { if (request === cameraRequest.current) setCameraReady(true); }).catch(() => { if (request === cameraRequest.current) setCameraReady(true); });
                       };
                       if (el.readyState >= 1) {
-                        el.play().then(() => setCameraReady(true)).catch(() => setCameraReady(true));
+                        el.play().then(() => { if (request === cameraRequest.current) setCameraReady(true); }).catch(() => { if (request === cameraRequest.current) setCameraReady(true); });
                       }
                     }
                   }}
@@ -838,7 +846,7 @@ export function EmployeeFaceEnrollPage() {
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => navigate(`/hrd/employees/${employee.id}?tab=faces`)}
+                    onClick={() => back(`/hrd/employees/${employee.id}?tab=faces`)}
                     disabled={saving}
                     className="sm:w-1/3 min-h-11 text-xs"
                   >
@@ -882,6 +890,6 @@ export function EmployeeFaceEnrollPage() {
           </Card>
         </div>
       </div>
-    </HrdLayout>
+    </>
   );
 }

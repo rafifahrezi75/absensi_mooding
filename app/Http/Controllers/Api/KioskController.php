@@ -171,7 +171,7 @@ class KioskController extends Controller
             'kiosk_device_id' => 'nullable|integer',
             'kiosk_location_id' => 'nullable|integer',
             'work_date' => 'required|date_format:Y-m-d',
-            'attendance_type' => 'required|in:clock_in,clock_out,break_start,break_end,overtime_start,overtime_end',
+            'attendance_type' => 'nullable|in:clock_in,clock_out,break_start,break_end,overtime_start,overtime_end',
             'auth_method' => 'required|in:face_liveness,fallback_pin',
             'recorded_at' => 'required|string',
             'is_time_suspect' => 'nullable|boolean',
@@ -343,22 +343,16 @@ class KioskController extends Controller
             ]);
         }
 
-        $workDate = $validated['work_date'];
+        $recordedTime = Carbon::parse($validated['recorded_at'])->setTimezone(config('app.timezone'));
+        [$attendanceType, $workDate] = $this->resolveAutomaticAttendanceType(
+            $employee,
+            $recordedTime,
+            $validated['work_date'],
+        );
+        $validated['attendance_type'] = $attendanceType;
         $shift = ShiftSnapshot::where('company_id', $employee->company_id)
             ->where('external_shift_id', $employee->shift_id)
             ->first();
-
-        if (in_array($validated['attendance_type'], ['clock_out', 'overtime_end']) && $shift && $shift->is_overnight) {
-            $recentClockIn = AttendanceEvent::where('employee_id', $employee->id)
-                ->where('attendance_type', 'clock_in')
-                ->where('recorded_at', '>=', Carbon::parse($validated['recorded_at'])->subHours(18))
-                ->orderBy('recorded_at', 'desc')
-                ->first();
-
-            if ($recentClockIn) {
-                $workDate = $recentClockIn->work_date->format('Y-m-d');
-            }
-        }
 
         if ($validated['attendance_type'] === 'clock_in') {
             $alreadyClockedIn = AttendanceEvent::where('employee_id', $employee->id)
@@ -381,7 +375,6 @@ class KioskController extends Controller
             }
         }
 
-        $recordedTime = Carbon::parse($validated['recorded_at'])->setTimezone(config('app.timezone'));
         $statusLabel = 'Tercatat '.$recordedTime->format('H:i').' WIB';
 
         if ($validated['attendance_type'] === 'clock_in') {
@@ -466,7 +459,7 @@ class KioskController extends Controller
             'kiosk_device_id' => 'nullable|integer',
             'kiosk_location_id' => 'nullable|integer',
             'work_date' => 'required|date_format:Y-m-d',
-            'attendance_type' => 'required|in:clock_in,clock_out,break_start,break_end,overtime_start,overtime_end',
+            'attendance_type' => 'nullable|in:clock_in,clock_out,break_start,break_end,overtime_start,overtime_end',
             'recorded_at' => 'required|string',
             'proof_photo_base64' => 'nullable|string',
         ]);
@@ -510,6 +503,12 @@ class KioskController extends Controller
         }
 
         $recordedTime = Carbon::parse($validated['recorded_at'])->setTimezone(config('app.timezone'));
+        [$attendanceType, $workDate] = $this->resolveAutomaticAttendanceType(
+            $employee,
+            $recordedTime,
+            $validated['work_date'],
+        );
+        $validated['attendance_type'] = $attendanceType;
         $statusLabel = 'Jalur Darurat (PIN) — '.ucfirst(str_replace('_', ' ', $validated['attendance_type'])).' '.$recordedTime->format('H:i').' WIB';
 
         if ($validated['attendance_type'] === 'clock_in') {
@@ -518,7 +517,7 @@ class KioskController extends Controller
                 ->first();
 
             if ($shift) {
-                $shiftStart = Carbon::parse($validated['work_date'].' '.$shift->start_time);
+                $shiftStart = Carbon::parse($workDate.' '.$shift->start_time);
                 if ($recordedTime->greaterThan($shiftStart)) {
                     $diffSeconds = $shiftStart->diffInSeconds($recordedTime);
                     $lateStr = AttendanceEvent::formatLateDuration($diffSeconds);
@@ -541,7 +540,7 @@ class KioskController extends Controller
             'entitasshelter_id' => $employee->entitasshelter_id,
             'proyek_id' => $employee->proyek_id,
             'shift_id' => $employee->shift_id,
-            'work_date' => $validated['work_date'],
+            'work_date' => $workDate,
             'attendance_type' => $validated['attendance_type'],
             'auth_method' => 'fallback_pin',
             'recorded_at' => $recordedTime,
@@ -566,6 +565,64 @@ class KioskController extends Controller
             ],
             'event' => $event,
         ]);
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function resolveAutomaticAttendanceType(
+        Employee $employee,
+        Carbon $recordedTime,
+        string $requestedWorkDate,
+    ): array {
+        $shift = ShiftSnapshot::where('company_id', $employee->company_id)
+            ->where('external_shift_id', $employee->shift_id)
+            ->first();
+        $workDate = $requestedWorkDate;
+
+        if ($shift?->is_overnight) {
+            $recentClockIn = AttendanceEvent::where('employee_id', $employee->id)
+                ->where('attendance_type', 'clock_in')
+                ->where('recorded_at', '>=', $recordedTime->copy()->subHours(18))
+                ->latest('recorded_at')
+                ->first();
+
+            if ($recentClockIn) {
+                $workDate = $recentClockIn->work_date->format('Y-m-d');
+            }
+        }
+
+        $attendanceTypes = AttendanceEvent::where('employee_id', $employee->id)
+            ->where('work_date', $workDate)
+            ->oldest('recorded_at')
+            ->pluck('attendance_type');
+
+        if (! $attendanceTypes->contains('clock_in')) {
+            return ['clock_in', $workDate];
+        }
+
+        if ($attendanceTypes->contains('overtime_start') && ! $attendanceTypes->contains('overtime_end')) {
+            return ['overtime_end', $workDate];
+        }
+
+        if ($attendanceTypes->contains('clock_out')) {
+            return ['overtime_start', $workDate];
+        }
+
+        if ($attendanceTypes->contains('break_start') && ! $attendanceTypes->contains('break_end')) {
+            return ['break_end', $workDate];
+        }
+
+        if (! $attendanceTypes->contains('break_start') && $shift?->break_start_time && $shift?->break_end_time) {
+            $breakStart = Carbon::parse($workDate.' '.$shift->break_start_time)->subMinutes(30);
+            $breakEnd = Carbon::parse($workDate.' '.$shift->break_end_time)->addMinutes(30);
+
+            if ($recordedTime->between($breakStart, $breakEnd)) {
+                return ['break_start', $workDate];
+            }
+        }
+
+        return ['clock_out', $workDate];
     }
 
     private function storeBase64ProofImage(?string $base64Data, string $baseName): ?string

@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { HrdLayout } from '@/layouts/HrdLayout';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -146,28 +145,12 @@ export function SettingsPage() {
   };
 
   return (
-    <HrdLayout>
-      <div className="space-y-6 max-w-5xl mx-auto">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Pengaturan Sistem Kiosk</h1>
-            <p className="text-xs text-muted-foreground">
-              Konfigurasi ambang biometrik AI, mesin pengenalan wajah Python, tombol presensi, dan integrasi API.
-            </p>
-          </div>
-
-          <Button
-            type="button"
-            onClick={handleSaveSettings}
-            disabled={saving || loading}
-            className="gap-2 h-9 text-xs"
-          >
-            <Save className="h-4 w-4" />
-            <span>{saving ? 'Menyimpan...' : 'Simpan Perubahan'}</span>
-          </Button>
+    <>
+      <div className="mooding-list-page mooding-settings-page">
+        <div className="hrd-v2-toolbar hrd-v2-right hrd-v2-settings-toolbar">
+          <button type="submit" form="hrd-settings-form" disabled={saving || loading} className="hrd-v2-wood hrd-v2-icon" title={saving ? 'Menyimpan...' : 'Simpan Pengaturan'} aria-label="Simpan Pengaturan"><Save size={20} className={saving ? 'animate-pulse' : ''}/></button>
         </div>
-
-        <form onSubmit={handleSaveSettings} className="space-y-6">
+        <form id="hrd-settings-form" onSubmit={handleSaveSettings} className="hrd-v2-settings-form space-y-6">
           <Card className="shadow-xs border">
             <CardHeader>
               <CardTitle className="text-base font-semibold flex items-center gap-2">
@@ -331,7 +314,7 @@ export function SettingsPage() {
             </CardContent>
           </Card>
 
-          <Card className="shadow-xs border">
+          <Card className="hidden">
             <CardHeader>
               <CardTitle className="text-base font-semibold flex items-center gap-2">
                 <Clock className="h-4 w-4 text-primary" />
@@ -538,18 +521,8 @@ export function SettingsPage() {
             </CardContent>
           </Card>
 
-          <div className="flex justify-end pt-2">
-            <Button
-              type="submit"
-              disabled={saving || loading}
-              className="gap-2 px-6 h-10 font-medium"
-            >
-              <Save className="h-4 w-4" />
-              <span>{saving ? 'Menyimpan Perubahan...' : 'Simpan Semua Pengaturan'}</span>
-            </Button>
-          </div>
         </form>
       </div>
-    </HrdLayout>
+    </>
   );
 }

@@ -220,6 +220,33 @@ class FaceKioskTest extends TestCase
             ]);
     }
 
+    public function test_kiosk_determines_attendance_type_from_shift_and_daily_history(): void
+    {
+        $employee = Employee::where('id_karyawan', 'EMP001')->firstOrFail();
+        $workDate = '2030-01-15';
+        AttendanceEvent::where('employee_id', $employee->id)->where('work_date', $workDate)->delete();
+
+        $clockInResponse = $this->postJson('/api/kiosk/fallback-tap', [
+            'idempotency_key' => 'auto-clock-in-'.uniqid(),
+            'id_karyawan' => 'EMP001',
+            'pin' => '1234',
+            'work_date' => $workDate,
+            'recorded_at' => '2030-01-15T08:00:00+07:00',
+        ]);
+
+        $clockInResponse->assertOk()->assertJsonPath('event.attendance_type', 'clock_in');
+
+        $breakResponse = $this->postJson('/api/kiosk/fallback-tap', [
+            'idempotency_key' => 'auto-break-'.uniqid(),
+            'id_karyawan' => 'EMP001',
+            'pin' => '1234',
+            'work_date' => $workDate,
+            'recorded_at' => '2030-01-15T12:05:00+07:00',
+        ]);
+
+        $breakResponse->assertOk()->assertJsonPath('event.attendance_type', 'break_start');
+    }
+
     public function test_hrd_login_and_dashboard(): void
     {
         $unauthRes = $this->getJson('/api/hrd/dashboard');

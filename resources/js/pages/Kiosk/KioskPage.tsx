@@ -5,17 +5,12 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import {
-  LogIn,
-  LogOut,
-  Coffee,
   Check,
   CheckCircle2,
-  Clock,
   AlertCircle,
   KeyRound,
   RefreshCw,
   SunMedium,
-  UserCheck,
   ScanFace,
   ShieldCheck,
 } from 'lucide-react';
@@ -41,7 +36,7 @@ const ERROR_COOLDOWN_MS = {
 const ERROR_TOAST_ID = 'kiosk-biometric-error';
 const CAMERA_TOAST_ID = 'kiosk-camera-error';
 
-export function KioskPage() {
+export function KioskPage({ machineMode = false }: { machineMode?: boolean }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -49,7 +44,6 @@ export function KioskPage() {
 
   const [config, setConfig] = useState<any>(null);
   const [cachedEmployees, setCachedEmployees] = useState<any[]>([]);
-  const [selectedType, setSelectedType] = useState<string>('clock_in');
   const [cameraActive, setCameraActive] = useState<boolean>(false);
   const [lighting, setLighting] = useState<{ status: string; label: string }>({
     status: 'good',
@@ -113,7 +107,6 @@ export function KioskPage() {
     try {
       const res = await axios.get('/api/kiosk/config');
       setConfig(res.data);
-      autoSelectButton(res.data.buttons);
     } catch (err) {}
   };
 
@@ -154,23 +147,6 @@ export function KioskPage() {
 
     return () => window.clearInterval(faceBoxInterval);
   }, [cameraActive, isFallbackOpen]);
-
-  const autoSelectButton = (buttons: any[]) => {
-    if (!buttons || buttons.length === 0) return;
-    const now = new Date();
-    const currentHms = now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Jakarta', hour12: false });
-
-    const matched = buttons.find((b: any) => {
-      if (!b.is_enabled || !b.auto_highlight_start || !b.auto_highlight_end) return false;
-      return currentHms >= b.auto_highlight_start && currentHms <= b.auto_highlight_end;
-    });
-
-    if (matched) {
-      setSelectedType(matched.attendance_type);
-    } else {
-      setSelectedType(buttons[0].attendance_type);
-    }
-  };
 
   const loadEmployees = async () => {
     try {
@@ -428,6 +404,19 @@ export function KioskPage() {
         return;
       }
 
+      const hasRegisteredFaces = cachedEmployees.some(
+        (employee: any) => employee.has_biometric || (employee.embeddings && employee.embeddings.length > 0)
+      );
+      if (!hasRegisteredFaces) {
+        setChallengeUI({
+          text: 'Belum Ada Wajah Terdaftar',
+          subtext: 'Daftarkan wajah karyawan melalui Panel HRD',
+          badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+          borderClass: 'border-amber-400 scale-100',
+        });
+        return;
+      }
+
       if (canvasRef.current) {
         const lightCheck = assessLightingQuality(videoRef.current, canvasRef.current);
         setLighting({ status: lightCheck.status, label: lightCheck.label });
@@ -488,7 +477,7 @@ export function KioskPage() {
     }, 120);
 
     return () => clearInterval(loopInterval);
-  }, [cameraActive, cachedEmployees, config, selectedType, pythonEngineActive, isFallbackOpen]);
+  }, [cameraActive, cachedEmployees, config, pythonEngineActive, isFallbackOpen]);
 
   const generateUuid = () => {
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -546,7 +535,6 @@ export function KioskPage() {
       kiosk_device_id: config?.device?.id || null,
       kiosk_location_id: config?.location?.id || null,
       work_date: workDate,
-      attendance_type: selectedType,
       auth_method: 'face_liveness',
       recorded_at: recordedAt,
       confidence_score: Math.round(confidenceScore * 1000) / 1000,
@@ -662,35 +650,16 @@ export function KioskPage() {
     openFallbackModal();
   };
 
-  const defaultButtons = [
-    { attendance_type: 'clock_in', label: 'Masuk', icon: LogIn },
-    { attendance_type: 'break_start', label: 'Istirahat Mulai', icon: Coffee },
-    { attendance_type: 'break_end', label: 'Istirahat Selesai', icon: Coffee },
-    { attendance_type: 'clock_out', label: 'Pulang', icon: LogOut },
-    { attendance_type: 'overtime_start', label: 'Lembur Mulai', icon: Clock },
-    { attendance_type: 'overtime_end', label: 'Lembur Selesai', icon: Clock },
-  ];
-
-  const buttonsToRender =
-    config?.buttons && config.buttons.length > 0
-      ? config.buttons.map((b: any) => {
-          const matchDef = defaultButtons.find((d) => d.attendance_type === b.attendance_type);
-          return {
-            ...b,
-            icon: matchDef ? matchDef.icon : Clock,
-          };
-        })
-      : defaultButtons;
-
   return (
     <KioskLayout
+      machineMode={machineMode}
       locationInfo={config?.location}
       onOpenHrdModal={stopCamera}
       onCloseHrdModal={startCamera}
     >
-      <div className="flex-1 flex flex-col md:flex-row p-3 md:p-6 gap-4 md:gap-6 max-w-7xl mx-auto w-full">
+      <div className={`mooding-kiosk-content flex w-full flex-1 flex-col p-3 md:p-5 ${machineMode ? 'mooding-machine-content' : ''}`}>
         <div className="flex-1 flex flex-col items-center justify-center">
-          <div className="relative w-full max-w-2xl aspect-4/3 rounded-3xl overflow-hidden bg-black/95 shadow-2xl border-4 border-card">
+          <div className="mooding-camera-frame relative aspect-4/3 w-full max-w-4xl overflow-hidden rounded-lg border-4 border-[#f3d570] bg-black/95 shadow-2xl">
             <video
               ref={videoRef}
               autoPlay
@@ -830,7 +799,7 @@ export function KioskPage() {
 
           </div>
 
-          <div className="flex items-center justify-center gap-3 mt-4">
+          <div className="mooding-camera-actions flex items-center justify-center gap-3 mt-4">
             <Button
               variant="outline"
               size="sm"
@@ -843,77 +812,12 @@ export function KioskPage() {
           </div>
         </div>
 
-        <div className="w-full md:w-80 flex flex-col justify-between gap-4">
-          <Card className="p-4 shadow-sm border space-y-3">
-            <div className="flex items-center justify-between border-b pb-2">
-              <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                Pilih Tipe Absen
-              </span>
-              <Badge variant="secondary" className="text-[10px] uppercase">
-                Auto-Highlight
-              </Badge>
-            </div>
-
-            <div className="grid grid-cols-2 md:grid-cols-1 gap-2.5">
-              {buttonsToRender.map((btn: any) => {
-                const isSelected = selectedType === btn.attendance_type;
-                const IconComponent = btn.icon || Clock;
-
-                return (
-                  <button
-                    key={btn.attendance_type}
-                    type="button"
-                    onClick={() => setSelectedType(btn.attendance_type)}
-                    className={`flex items-center gap-3 p-3.5 rounded-xl border text-left font-medium transition-all duration-150 ${
-                      isSelected
-                        ? 'bg-primary text-primary-foreground border-primary shadow-md scale-[1.02]'
-                        : 'bg-card hover:bg-accent/60 border-border text-foreground'
-                    }`}
-                  >
-                    <div
-                      className={`flex h-10 w-10 items-center justify-center rounded-lg ${
-                        isSelected
-                          ? 'bg-primary-foreground/20 text-primary-foreground'
-                          : 'bg-muted text-muted-foreground'
-                      }`}
-                    >
-                      <IconComponent className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <div className="text-sm font-semibold">{btn.label}</div>
-                      <div
-                        className={`text-[11px] ${
-                          isSelected ? 'text-primary-foreground/80' : 'text-muted-foreground'
-                        }`}
-                      >
-                        {isSelected ? 'Sedang Aktif' : 'Klik untuk pilih'}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </Card>
-
-          <Card className="p-4 bg-muted/30 border text-xs text-muted-foreground space-y-2">
-            <div className="font-semibold text-foreground flex items-center gap-1.5">
-              <UserCheck className="h-4 w-4 text-primary" />
-              <span>Verifikasi Wajah Multi-Frame</span>
-            </div>
-            <ul className="space-y-1 list-disc pl-4 leading-relaxed">
-              <li>Memeriksa gerakan kepala dan kualitas wajah pada beberapa frame.</li>
-              <li>Mencocokkan embedding InsightFace 512 dimensi dengan verifikasi model kedua.</li>
-              <li>Hasil yang terlalu dekat dialihkan ke jalur verifikasi ID dan PIN.</li>
-            </ul>
-          </Card>
-        </div>
       </div>
 
       <FallbackModal
         isOpen={isFallbackOpen}
         onClose={closeFallbackModal}
         videoRef={videoRef}
-        selectedType={selectedType}
         locationInfo={config?.location}
         deviceInfo={config?.device}
         onSuccess={handleFallbackSuccess}
