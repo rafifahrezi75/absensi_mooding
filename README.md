@@ -97,6 +97,23 @@ Laravel menjadi proxy/API gateway, sedangkan `face-engine` berjalan sebagai serv
 
 Tabel yang wajib untuk mode engine: `employees`, `face_embeddings`, `kiosk_locations`, `kiosk_devices`, `attendance_events`, `absensi_integration_receipts`, `system_settings`, dan tabel cache/jobs Laravel. `face_verification_attempts` dipakai untuk audit teknis.
 
+### Fungsi tabel engine dan data dari aplikasi utama
+
+| Tabel | Data yang dikirim dari aplikasi utama | Disimpan untuk |
+|---|---|---|
+| `employees` | `external_karyawan_id`, identitas ringkas, `company_id`, cabang/proyek, status aktif | Menghubungkan hasil wajah ke karyawan yang benar dan membatasi gallery per perusahaan/lokasi |
+| `face_embeddings` | Hasil embedding/prototype dari proses enrollment, versi model, pose, skor kualitas | Pencocokan wajah lokal tanpa harus mengirim foto mentah pada setiap deteksi |
+| `kiosk_locations` | ID lokasi, nama cabang/proyek, status aktif | Menentukan lokasi resmi perangkat dan validasi lintas lokasi |
+| `kiosk_devices` | `device_id`, lokasi, token perangkat, status aktif | Mengidentifikasi kamera yang mengirim event dan mengamankan akses mesin |
+| `attendance_events` | Hasil verifikasi, `employee_id`, waktu, tipe absensi, confidence, liveness, bukti foto opsional | Antrean event sebelum dikirim atau disinkronkan ke aplikasi utama |
+| `absensi_integration_receipts` | `idempotency_key` dan hash payload event | Mencegah retry jaringan membuat absensi ganda |
+| `face_verification_attempts` | Metadata proses deteksi: score, kualitas, liveness, alasan ditolak | Audit teknis dan pemeriksaan mengapa wajah diterima atau ditolak |
+| `system_settings` | Secret/config internal yang memang diperlukan server | Menyimpan konfigurasi engine yang tidak boleh berada di frontend |
+
+Aplikasi utama tetap menjadi sumber kebenaran untuk nama lengkap, NIK, shift, aturan masuk/pulang, payroll, laporan, dan status absensi final. Engine hanya menerima salinan minimum untuk pencocokan cepat, lalu mengirim hasil verifikasi kembali sebagai event. Jika data karyawan berubah atau dinonaktifkan, aplikasi utama harus mengirim sinkronisasi ulang agar cache `employees` dan `face_embeddings` ikut berubah.
+
+Data foto pendaftaran diproses oleh Python untuk menghasilkan embedding. Foto mentah tidak perlu dikirim pada setiap absensi. Embedding yang tersimpan harus diperlakukan sebagai data biometrik sensitif, dibatasi aksesnya, dienkripsi saat transit, dan tidak dikirim ke browser atau pihak lain tanpa kebutuhan integrasi yang jelas.
+
 Tabel panel HRD seperti `hrd_users`, `business_entities`, `shift_snapshots`, `attendance_button_configs`, dan `sync_logs` masih ada selama masa kompatibilitas route lama. Tabel tersebut boleh di-drop hanya setelah aplikasi utama mengambil alih sinkronisasi master dan route HRD/fallback sudah dinonaktifkan. Migration cleanup harus dijalankan pada database dummy atau setelah backup.
 
 ## Menjalankan lokal
