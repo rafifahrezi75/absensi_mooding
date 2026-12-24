@@ -13,6 +13,7 @@ use App\Models\KioskLocation;
 use App\Models\ShiftSnapshot;
 use App\Models\SyncLog;
 use App\Models\SystemSetting;
+use App\Services\MoodingIntegrationService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -25,6 +26,10 @@ use Illuminate\Support\Str;
 
 class HrdController extends Controller
 {
+    public function __construct(private readonly MoodingIntegrationService $moodingIntegration)
+    {
+    }
+
     public function login(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -847,66 +852,51 @@ class HrdController extends Controller
     public function retrySync(Request $request, $id): JsonResponse
     {
         $event = AttendanceEvent::findOrFail($id);
-        $event->update([
-            'sync_status' => 'synced',
-            'sync_attempts' => $event->sync_attempts + 1,
-            'synced_at' => now(),
-            'last_sync_error' => null,
-        ]);
+        $success = $this->moodingIntegration->pushEvents([$event])[$event->id] ?? false;
+        $event->refresh();
 
         return response()->json([
-            'success' => true,
-            'message' => 'Event berhasil disinkronkan ulang',
+            'success' => $success,
+            'message' => $success ? 'Event berhasil disinkronkan ulang' : 'Event belum berhasil diterima Mooding',
             'event' => $event,
-        ]);
+        ], $success ? 200 : 502);
     }
 
     public function syncQueue(Request $request): JsonResponse
     {
-        $pendingEvents = AttendanceEvent::where('sync_status', 'pending')->take(20)->get();
-
-        $updatedCount = 0;
-        foreach ($pendingEvents as $event) {
-            $event->update([
-                'sync_status' => 'synced',
-                'sync_attempts' => $event->sync_attempts + 1,
-                'synced_at' => now(),
-            ]);
-            $updatedCount++;
-        }
+        $pendingEvents = AttendanceEvent::whereIn('sync_status', ['pending', 'failed'])->oldest()->take(20)->get();
+        $results = $this->moodingIntegration->pushEvents($pendingEvents);
+        $updatedCount = collect($results)->filter()->count();
+        $failedCount = $pendingEvents->count() - $updatedCount;
 
         SyncLog::create([
             'sync_type' => 'push_events',
             'triggered_by' => session('hrd_user_id'),
             'total_records' => $updatedCount,
             'success_count' => $updatedCount,
-            'failed_count' => 0,
-            'created_at' => now(),
+            'failed_count' => $failedCount,
         ]);
 
         return response()->json([
             'success' => true,
             'synced_count' => $updatedCount,
-            'message' => "{$updatedCount} antrean absensi berhasil disinkronkan ke server",
+            'failed_count' => $failedCount,
+            'message' => "{$updatedCount} antrean berhasil disinkronkan, {$failedCount} belum diterima Mooding",
         ]);
     }
 
     public function syncMaster(Request $request): JsonResponse
     {
-        SyncLog::create([
-            'sync_type' => 'pull_master',
-            'triggered_by' => session('hrd_user_id'),
-            'total_records' => Employee::count(),
-            'success_count' => Employee::count(),
-            'failed_count' => 0,
-            'created_at' => now(),
-        ]);
+        $summary = $this->moodingIntegration->syncMaster();
 
         return response()->json([
-            'success' => true,
-            'message' => 'Master data karyawan, shift, dan lokasi berhasil dimutakhirkan',
+            'success' => $summary['failed'] === 0,
+            'message' => $summary['failed'] === 0
+                ? 'Master data karyawan dan shift berhasil dimutakhirkan dari Mooding'
+                : 'Sebagian company gagal disinkronkan dari Mooding',
+            'summary' => $summary,
             'synced_at' => now()->toIso8601String(),
-        ]);
+        ], $summary['failed'] === 0 ? 200 : 502);
     }
 
     public function settings(Request $request): JsonResponse

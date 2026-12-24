@@ -14,9 +14,18 @@ class FaceEngineProxyController extends Controller
         $normalizedPath = trim($path, '/');
         $allowedRequests = [
             'GET' => ['health'],
-            'POST' => ['api/v1/recognize', 'api/v1/enroll'],
+            'POST' => ['api/v1/recognize', 'api/v1/enroll', 'api/v1/cache/sync'],
         ];
         $method = strtoupper($request->method());
+
+        $providedSecret = (string) $request->header('X-Biometric-Secret');
+        $expectedSecret = (string) config('biometric.shared_secret');
+        if ($providedSecret !== '' && ($expectedSecret === '' || ! hash_equals($expectedSecret, $providedSecret))) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Biometric secret tidak valid',
+            ], Response::HTTP_UNAUTHORIZED);
+        }
 
         if (! in_array($normalizedPath, $allowedRequests[$method] ?? [], true)) {
             abort(Response::HTTP_NOT_FOUND);

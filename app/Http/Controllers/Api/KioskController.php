@@ -13,6 +13,7 @@ use App\Models\KioskDevice;
 use App\Models\KioskLocation;
 use App\Models\ShiftSnapshot;
 use App\Models\SystemSetting;
+use App\Services\MoodingIntegrationService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -24,6 +25,10 @@ use Illuminate\Support\Str;
 
 class KioskController extends Controller
 {
+    public function __construct(private readonly MoodingIntegrationService $moodingIntegration)
+    {
+    }
+
     public function config(Request $request): JsonResponse
     {
         $device = $this->resolveKioskDevice($request);
@@ -344,11 +349,15 @@ class KioskController extends Controller
         }
 
         $recordedTime = Carbon::parse($validated['recorded_at'])->setTimezone(config('app.timezone'));
-        [$attendanceType, $workDate] = $this->resolveAutomaticAttendanceType(
-            $employee,
-            $recordedTime,
-            $validated['work_date'],
-        );
+        try {
+            [$attendanceType, $workDate] = $this->moodingIntegration->resolveNextType($employee, $recordedTime);
+        } catch (\Throwable $exception) {
+            return response()->json([
+                'status' => 'next_type_unavailable',
+                'message' => 'Jenis absensi belum dapat dikonfirmasi oleh Mooding. Silakan coba kembali.',
+                'error' => $exception->getMessage(),
+            ], 503);
+        }
         $validated['attendance_type'] = $attendanceType;
         $shift = ShiftSnapshot::where('company_id', $employee->company_id)
             ->where('external_shift_id', $employee->shift_id)
@@ -428,15 +437,18 @@ class KioskController extends Controller
             'is_cross_location' => $validated['is_cross_location'] ?? false,
             'confidence_score' => $validated['confidence_score'] ?? null,
             'liveness_passed' => $validated['liveness_passed'] ?? true,
-            'sync_status' => 'synced',
+            'sync_status' => 'pending',
             'main_app_status_label' => $statusLabel,
-            'synced_at' => now(),
-            'sync_attempts' => 1,
+            'synced_at' => null,
+            'sync_attempts' => 0,
         ]);
 
+        $syncSucceeded = $this->moodingIntegration->pushEvents([$event])[$event->id] ?? false;
+        $event->refresh();
+
         return response()->json([
-            'status' => 'synced',
-            'message' => $statusLabel,
+            'status' => $syncSucceeded ? $event->sync_status : 'pending',
+            'message' => $syncSucceeded ? ($event->main_app_status_label ?? $statusLabel) : 'Absensi tersimpan dan menunggu sinkronisasi ke Mooding',
             'status_label' => $statusLabel,
             'recorded_time' => $recordedTime->format('H:i:s').' WIB',
             'proof_photo_url' => $photoPath ? '/storage/'.$photoPath : null,
@@ -503,11 +515,15 @@ class KioskController extends Controller
         }
 
         $recordedTime = Carbon::parse($validated['recorded_at'])->setTimezone(config('app.timezone'));
-        [$attendanceType, $workDate] = $this->resolveAutomaticAttendanceType(
-            $employee,
-            $recordedTime,
-            $validated['work_date'],
-        );
+        try {
+            [$attendanceType, $workDate] = $this->moodingIntegration->resolveNextType($employee, $recordedTime);
+        } catch (\Throwable $exception) {
+            return response()->json([
+                'status' => 'next_type_unavailable',
+                'message' => 'Jenis absensi belum dapat dikonfirmasi oleh Mooding. Silakan coba kembali.',
+                'error' => $exception->getMessage(),
+            ], 503);
+        }
         $validated['attendance_type'] = $attendanceType;
         $statusLabel = 'Jalur Darurat (PIN) — '.ucfirst(str_replace('_', ' ', $validated['attendance_type'])).' '.$recordedTime->format('H:i').' WIB';
 
@@ -545,16 +561,19 @@ class KioskController extends Controller
             'auth_method' => 'fallback_pin',
             'recorded_at' => $recordedTime,
             'proof_photo_path' => $fileName,
-            'sync_status' => 'synced',
+            'sync_status' => 'pending',
             'main_app_status_label' => $statusLabel,
-            'synced_at' => now(),
-            'sync_attempts' => 1,
+            'synced_at' => null,
+            'sync_attempts' => 0,
         ]);
+
+        $syncSucceeded = $this->moodingIntegration->pushEvents([$event])[$event->id] ?? false;
+        $event->refresh();
 
         return response()->json([
             'success' => true,
-            'status' => 'synced',
-            'message' => 'Absensi darurat berhasil dicatat',
+            'status' => $syncSucceeded ? $event->sync_status : 'pending',
+            'message' => $syncSucceeded ? 'Absensi darurat berhasil dicatat' : 'Absensi darurat tersimpan dan menunggu sinkronisasi',
             'status_label' => $statusLabel,
             'recorded_time' => $recordedTime->format('H:i:s').' WIB',
             'employee' => [
@@ -565,64 +584,6 @@ class KioskController extends Controller
             ],
             'event' => $event,
         ]);
-    }
-
-    /**
-     * @return array{0: string, 1: string}
-     */
-    private function resolveAutomaticAttendanceType(
-        Employee $employee,
-        Carbon $recordedTime,
-        string $requestedWorkDate,
-    ): array {
-        $shift = ShiftSnapshot::where('company_id', $employee->company_id)
-            ->where('external_shift_id', $employee->shift_id)
-            ->first();
-        $workDate = $requestedWorkDate;
-
-        if ($shift?->is_overnight) {
-            $recentClockIn = AttendanceEvent::where('employee_id', $employee->id)
-                ->where('attendance_type', 'clock_in')
-                ->where('recorded_at', '>=', $recordedTime->copy()->subHours(18))
-                ->latest('recorded_at')
-                ->first();
-
-            if ($recentClockIn) {
-                $workDate = $recentClockIn->work_date->format('Y-m-d');
-            }
-        }
-
-        $attendanceTypes = AttendanceEvent::where('employee_id', $employee->id)
-            ->where('work_date', $workDate)
-            ->oldest('recorded_at')
-            ->pluck('attendance_type');
-
-        if (! $attendanceTypes->contains('clock_in')) {
-            return ['clock_in', $workDate];
-        }
-
-        if ($attendanceTypes->contains('overtime_start') && ! $attendanceTypes->contains('overtime_end')) {
-            return ['overtime_end', $workDate];
-        }
-
-        if ($attendanceTypes->contains('clock_out')) {
-            return ['overtime_start', $workDate];
-        }
-
-        if ($attendanceTypes->contains('break_start') && ! $attendanceTypes->contains('break_end')) {
-            return ['break_end', $workDate];
-        }
-
-        if (! $attendanceTypes->contains('break_start') && $shift?->break_start_time && $shift?->break_end_time) {
-            $breakStart = Carbon::parse($workDate.' '.$shift->break_start_time)->subMinutes(30);
-            $breakEnd = Carbon::parse($workDate.' '.$shift->break_end_time)->addMinutes(30);
-
-            if ($recordedTime->between($breakStart, $breakEnd)) {
-                return ['break_start', $workDate];
-            }
-        }
-
-        return ['clock_out', $workDate];
     }
 
     private function storeBase64ProofImage(?string $base64Data, string $baseName): ?string
@@ -752,7 +713,7 @@ class KioskController extends Controller
 
                     return [
                         'employee_id' => $employee->id,
-                        'external_karyawan_id' => $employee->id,
+                        'external_karyawan_id' => $employee->external_karyawan_id,
                         'company_id' => $employee->company_id,
                         'entitasshelter_id' => $employee->entitasshelter_id,
                         'cabang_id' => $employee->cabang_id,
@@ -788,6 +749,15 @@ class KioskController extends Controller
 
     private function faceGallerySourceVersion(): string
     {
+        $moodingVersions = collect(config('mooding.company_ids', []))
+            ->map(fn ($companyId) => SystemSetting::get('mooding_source_version_'.$companyId))
+            ->filter()
+            ->sort()
+            ->values();
+        if ($moodingVersions->isNotEmpty()) {
+            return 'mooding_'.hash('sha256', $moodingVersions->implode('|'));
+        }
+
         $activeEmbeddingQuery = FaceEmbedding::query()
             ->where('is_active', true)
             ->whereHas('employee', fn ($query) => $query->where('status', 'aktif'));
