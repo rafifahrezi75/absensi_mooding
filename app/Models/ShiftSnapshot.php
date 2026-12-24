@@ -17,6 +17,8 @@ class ShiftSnapshot extends Model
         'end_time',
         'break_start_time',
         'break_end_time',
+        'overtime_start_time',
+        'overtime_end_time',
         'is_overnight',
         'synced_at',
     ];

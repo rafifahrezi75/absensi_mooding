@@ -22,6 +22,7 @@ class AttendanceEvent extends Model
         'work_date',
         'attendance_type',
         'auth_method',
+        'pin_proof',
         'recorded_at',
         'is_time_suspect',
         'is_cross_location',
@@ -39,6 +40,8 @@ class AttendanceEvent extends Model
         'last_sync_error',
         'synced_at',
     ];
+
+    protected $hidden = ['pin_proof'];
 
     protected $casts = [
         'work_date' => 'date',

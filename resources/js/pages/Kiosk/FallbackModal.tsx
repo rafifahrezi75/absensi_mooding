@@ -4,7 +4,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { KeyRound, Camera, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { compressProofPhoto } from '@/lib/biometricEngine';
-import { saveOfflineEvent } from '@/lib/offlineQueue';
 import axios from 'axios';
 import { toast } from 'sonner';
 import { formatLateLabel } from '@/lib/utils';
@@ -42,8 +41,8 @@ export function FallbackModal({
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!idKaryawan || !pin) {
-      setErrorMessage('Lengkapi ID Karyawan dan PIN');
+    if (!idKaryawan || !/^\d{6,8}$/.test(pin)) {
+      setErrorMessage('Lengkapi ID Karyawan dan PIN 6–8 angka');
       return;
     }
 
@@ -74,26 +73,9 @@ export function FallbackModal({
     };
 
     if (!navigator.onLine) {
-      try {
-        await saveOfflineEvent({
-          ...payload,
-          auth_method: 'fallback_pin',
-        });
-        toast.info('Tersimpan di antrean offline (koneksi terputus)');
-        onSuccess({
-          employee: {
-            id_karyawan: idKaryawan,
-            nama_karyawan: 'Karyawan (Mode Offline)',
-          },
-          status_label: 'Tersimpan Offline — Akan Disinkronkan Otomatis',
-          recorded_time: now.toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta' }) + ' WIB',
-        });
-        handleClose();
-      } catch (err: any) {
-        setErrorMessage('Gagal menyimpan ke penyimpanan lokal');
-      } finally {
-        setIsSubmitting(false);
-      }
+      setErrorMessage('Jalur PIN membutuhkan koneksi ke Mooding.');
+      setPin('');
+      setIsSubmitting(false);
       return;
     }
 
@@ -110,6 +92,7 @@ export function FallbackModal({
       const msg = err.response?.data?.message || 'Gagal memproses absensi darurat';
       setErrorMessage(msg);
     } finally {
+      setPin('');
       setIsSubmitting(false);
     }
   };

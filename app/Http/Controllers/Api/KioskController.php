@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\AttendanceButtonConfig;
 use App\Models\AttendanceEvent;
 use App\Models\Employee;
-use App\Models\FaceEmbedding;
 use App\Models\FaceVerificationAttempt;
 use App\Models\HrdUser;
 use App\Models\KioskDevice;
@@ -19,7 +18,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
@@ -51,10 +49,11 @@ class KioskController extends Controller
 
         return response()->json([
             'server_time' => Carbon::now()->toIso8601String(),
-            'device' => $device,
+            'allowed_company_ids' => $this->allowedCompanyIds($device),
+            'device' => $device?->makeHidden('device_token'),
             'location' => $location,
             'all_locations' => $allLocations,
-            'all_devices' => $allDevices,
+            'all_devices' => $allDevices->makeHidden('device_token'),
             'buttons' => $buttonConfigs,
             'settings' => [
                 'similarity_threshold' => (float) SystemSetting::get('similarity_threshold', (string) config('biometric.match_threshold', 0.65)),
@@ -112,11 +111,7 @@ class KioskController extends Controller
     public function employeesCache(Request $request): JsonResponse
     {
         $device = $this->resolveKioskDevice($request);
-        $companyIds = collect($device?->allowed_company_ids ?? [])
-            ->push($device?->location?->company_id)
-            ->filter()
-            ->unique()
-            ->values();
+        $companyIds = $this->allowedCompanyIds($device);
 
         $employees = Employee::query()
             ->select([
@@ -136,9 +131,7 @@ class KioskController extends Controller
                     ->where('model_name', config('biometric.model.name', 'buffalo_s'));
             }])
             ->where('status', 'aktif')
-            ->when($companyIds->isNotEmpty(), function ($query) use ($companyIds) {
-                $query->whereIn('company_id', $companyIds);
-            })
+            ->whereIn('company_id', $companyIds)
             ->orderBy('id')
             ->get();
 
@@ -160,8 +153,6 @@ class KioskController extends Controller
             ];
         });
 
-        $this->syncFaceEngineGalleryIfNeeded();
-
         return response()->json([
             'server_time' => Carbon::now()->toIso8601String(),
             'employees' => $formatted,
@@ -177,7 +168,7 @@ class KioskController extends Controller
             'kiosk_location_id' => 'nullable|integer',
             'work_date' => 'required|date_format:Y-m-d',
             'attendance_type' => 'nullable|in:clock_in,clock_out,break_start,break_end,overtime_start,overtime_end',
-            'auth_method' => 'required|in:face_liveness,fallback_pin',
+            'auth_method' => 'required|in:face_liveness',
             'recorded_at' => 'required|string',
             'is_time_suspect' => 'nullable|boolean',
             'is_cross_location' => 'nullable|boolean',
@@ -336,13 +327,14 @@ class KioskController extends Controller
             ]);
         }
 
-        $employee = Employee::findOrFail($validated['employee_id']);
+        $employee = Employee::whereIn('company_id', $this->allowedCompanyIds($this->resolveKioskDevice($request)))
+            ->where('status', 'aktif')->findOrFail($validated['employee_id']);
 
         $existingKey = AttendanceEvent::where('idempotency_key', $validated['idempotency_key'])->first();
         if ($existingKey) {
             return response()->json([
-                'status' => 'duplicate_ignored',
-                'message' => 'Event sudah tercatat sebelumnya',
+                'status' => in_array($existingKey->sync_status, ['synced', 'duplicate_ignored'], true) ? 'duplicate_ignored' : $existingKey->sync_status,
+                'message' => in_array($existingKey->sync_status, ['synced', 'duplicate_ignored'], true) ? 'Event sudah tercatat sebelumnya' : 'Event sebelumnya belum dikonfirmasi Mooding.',
                 'event' => $existingKey,
                 'status_label' => $existingKey->main_app_status_label,
             ]);
@@ -351,11 +343,27 @@ class KioskController extends Controller
         $recordedTime = Carbon::parse($validated['recorded_at'])->setTimezone(config('app.timezone'));
         try {
             [$attendanceType, $workDate] = $this->moodingIntegration->resolveNextType($employee, $recordedTime);
+        } catch (\DomainException $exception) {
+            return response()->json([
+                'status' => 'attendance_not_due',
+                'message' => $exception->getMessage(),
+            ], 422);
+        } catch (\Illuminate\Http\Client\RequestException $exception) {
+            report($exception);
+            $status = $exception->response->status();
+            $message = match ($status) {
+                401, 403 => 'Autentikasi integrasi Mooding gagal. Hubungi administrator.',
+                404 => 'Endpoint jenis absensi Mooding tidak ditemukan.',
+                422 => 'Mooding menolak data karyawan atau waktu absensi.',
+                429 => 'Mooding menerima terlalu banyak permintaan. Tunggu sebentar.',
+                default => 'Mooding gagal memproses jenis absensi (HTTP '.$status.').',
+            };
+            return response()->json(['status' => 'next_type_unavailable', 'message' => $message], 503);
         } catch (\Throwable $exception) {
+            report($exception);
             return response()->json([
                 'status' => 'next_type_unavailable',
-                'message' => 'Jenis absensi belum dapat dikonfirmasi oleh Mooding. Silakan coba kembali.',
-                'error' => $exception->getMessage(),
+                'message' => 'Koneksi atau respons jenis absensi Mooding bermasalah. Hubungi administrator.',
             ], 503);
         }
         $validated['attendance_type'] = $attendanceType;
@@ -369,6 +377,9 @@ class KioskController extends Controller
                 ->where('attendance_type', 'clock_in')
                 ->first();
 
+            if ($alreadyClockedIn && !in_array($alreadyClockedIn->sync_status, ['synced', 'duplicate_ignored'], true)) {
+                return response()->json(['status' => 'attendance_pending', 'message' => 'Absensi masuk sebelumnya belum dikonfirmasi Mooding. Hubungi administrator.'], 409);
+            }
             if ($alreadyClockedIn) {
                 $alreadyTime = Carbon::parse($alreadyClockedIn->recorded_at)->setTimezone(config('app.timezone'));
 
@@ -387,7 +398,7 @@ class KioskController extends Controller
         $statusLabel = 'Tercatat '.$recordedTime->format('H:i').' WIB';
 
         if ($validated['attendance_type'] === 'clock_in') {
-            if ($shift) {
+            if ($shift && $shift->start_time) {
                 $shiftStart = Carbon::parse($workDate.' '.$shift->start_time);
                 if ($recordedTime->greaterThan($shiftStart)) {
                     $diffSeconds = $shiftStart->diffInSeconds($recordedTime);
@@ -447,9 +458,9 @@ class KioskController extends Controller
         $event->refresh();
 
         return response()->json([
-            'status' => $syncSucceeded ? $event->sync_status : 'pending',
-            'message' => $syncSucceeded ? ($event->main_app_status_label ?? $statusLabel) : 'Absensi tersimpan dan menunggu sinkronisasi ke Mooding',
-            'status_label' => $statusLabel,
+            'status' => $event->sync_status,
+            'message' => $syncSucceeded ? ($event->main_app_status_label ?? $statusLabel) : ($event->sync_status === 'failed' ? 'Mooding menolak absensi. Hubungi administrator.' : 'Absensi tersimpan dan menunggu sinkronisasi ke Mooding'),
+            'status_label' => $syncSucceeded ? $statusLabel : 'Menunggu konfirmasi Mooding',
             'recorded_time' => $recordedTime->format('H:i:s').' WIB',
             'proof_photo_url' => $photoPath ? '/storage/'.$photoPath : null,
             'employee' => [
@@ -465,9 +476,9 @@ class KioskController extends Controller
     public function recordFallbackTap(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'idempotency_key' => 'required|string',
+            'idempotency_key' => 'required|uuid',
             'id_karyawan' => 'required|string',
-            'pin' => 'required|string',
+            'pin' => 'required|string|regex:/^\d{6,8}$/',
             'kiosk_device_id' => 'nullable|integer',
             'kiosk_location_id' => 'nullable|integer',
             'work_date' => 'required|date_format:Y-m-d',
@@ -476,7 +487,9 @@ class KioskController extends Controller
             'proof_photo_base64' => 'nullable|string',
         ]);
 
-        $employee = Employee::where('id_karyawan', $validated['id_karyawan'])->first();
+        $matches = Employee::whereIn('company_id', $this->allowedCompanyIds($this->resolveKioskDevice($request)))
+            ->where('id_karyawan', $validated['id_karyawan'])->limit(2)->get();
+        $employee = $matches->count() === 1 ? $matches->first() : null;
         if (! $employee) {
             return response()->json([
                 'success' => false,
@@ -491,37 +504,40 @@ class KioskController extends Controller
             ], 403);
         }
 
-        if (! $employee->pin_hash || ! Hash::check($validated['pin'], $employee->pin_hash)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'PIN salah',
-            ], 401);
+        $existing=AttendanceEvent::where('idempotency_key',$validated['idempotency_key'])->first();
+        if($existing)return response()->json(['success'=>false,'message'=>'Permintaan PIN ini sudah diproses.'],409);
+        try{
+            $pinProof=$this->moodingIntegration->verifyPin($employee,$validated['pin'],$validated['idempotency_key']);
+        }catch(\DomainException $e){
+            return response()->json(['success'=>false,'message'=>$e->getMessage()],422);
+        }catch(\Throwable){
+            return response()->json(['success'=>false,'message'=>'Verifikasi PIN Mooding tidak tersedia.'],503);
         }
-
-        $photoData = $validated['proof_photo_base64'] ?? null;
-        $fileName = null;
-        if (! empty($photoData)) {
-            if (preg_match('/^data:image\/(\w+);base64,/', $photoData, $type)) {
-                $photoData = substr($photoData, strpos($photoData, ',') + 1);
-                $type = strtolower($type[1]);
-            } else {
-                $type = 'jpg';
-            }
-            $photoDecoded = base64_decode($photoData);
-            if ($photoDecoded !== false) {
-                $fileName = 'proofs/proof_'.Str::slug($validated['idempotency_key']).'.'.$type;
-                Storage::disk('public')->put($fileName, $photoDecoded);
-            }
-        }
-
-        $recordedTime = Carbon::parse($validated['recorded_at'])->setTimezone(config('app.timezone'));
+        unset($validated['pin']);
+        $recordedTime=Carbon::now(config('app.timezone'));
         try {
             [$attendanceType, $workDate] = $this->moodingIntegration->resolveNextType($employee, $recordedTime);
+        } catch (\DomainException $exception) {
+            return response()->json([
+                'status' => 'attendance_not_due',
+                'message' => $exception->getMessage(),
+            ], 422);
+        } catch (\Illuminate\Http\Client\RequestException $exception) {
+            report($exception);
+            $status = $exception->response->status();
+            $message = match ($status) {
+                401, 403 => 'Autentikasi integrasi Mooding gagal. Hubungi administrator.',
+                404 => 'Endpoint jenis absensi Mooding tidak ditemukan.',
+                422 => 'Mooding menolak data karyawan atau waktu absensi.',
+                429 => 'Mooding menerima terlalu banyak permintaan. Tunggu sebentar.',
+                default => 'Mooding gagal memproses jenis absensi (HTTP '.$status.').',
+            };
+            return response()->json(['status' => 'next_type_unavailable', 'message' => $message], 503);
         } catch (\Throwable $exception) {
+            report($exception);
             return response()->json([
                 'status' => 'next_type_unavailable',
-                'message' => 'Jenis absensi belum dapat dikonfirmasi oleh Mooding. Silakan coba kembali.',
-                'error' => $exception->getMessage(),
+                'message' => 'Koneksi atau respons jenis absensi Mooding bermasalah. Hubungi administrator.',
             ], 503);
         }
         $validated['attendance_type'] = $attendanceType;
@@ -532,7 +548,7 @@ class KioskController extends Controller
                 ->where('external_shift_id', $employee->shift_id)
                 ->first();
 
-            if ($shift) {
+            if ($shift && $shift->start_time) {
                 $shiftStart = Carbon::parse($workDate.' '.$shift->start_time);
                 if ($recordedTime->greaterThan($shiftStart)) {
                     $diffSeconds = $shiftStart->diffInSeconds($recordedTime);
@@ -546,6 +562,7 @@ class KioskController extends Controller
             }
         }
 
+        $fileName=$this->storeBase64ProofImage($validated['proof_photo_base64']??null,'proof_'.Str::slug($validated['idempotency_key']));
         $event = AttendanceEvent::create([
             'idempotency_key' => $validated['idempotency_key'],
             'employee_id' => $employee->id,
@@ -559,6 +576,8 @@ class KioskController extends Controller
             'work_date' => $workDate,
             'attendance_type' => $validated['attendance_type'],
             'auth_method' => 'fallback_pin',
+            'pin_proof'=>$pinProof,
+            'liveness_passed'=>false,
             'recorded_at' => $recordedTime,
             'proof_photo_path' => $fileName,
             'sync_status' => 'pending',
@@ -571,10 +590,10 @@ class KioskController extends Controller
         $event->refresh();
 
         return response()->json([
-            'success' => true,
-            'status' => $syncSucceeded ? $event->sync_status : 'pending',
+            'success' => $syncSucceeded,
+            'status' => $event->sync_status,
             'message' => $syncSucceeded ? 'Absensi darurat berhasil dicatat' : 'Absensi darurat tersimpan dan menunggu sinkronisasi',
-            'status_label' => $statusLabel,
+            'status_label' => $syncSucceeded ? $statusLabel : 'Menunggu konfirmasi Mooding',
             'recorded_time' => $recordedTime->format('H:i:s').' WIB',
             'employee' => [
                 'id' => $employee->id,
@@ -632,145 +651,35 @@ class KioskController extends Controller
         return KioskDevice::with('location')->where('is_active', true)->first();
     }
 
-    private function syncFaceEngineGalleryIfNeeded(): void
+    private function allowedCompanyIds(?KioskDevice $device): array
     {
-        $sourceVersion = $this->faceGallerySourceVersion();
-        $engineUrl = rtrim((string) config('biometric.engine_url'), '/');
-
-        try {
-            $health = Http::withHeaders([
-                'X-Biometric-Secret' => (string) config('biometric.shared_secret'),
-            ])->connectTimeout(1)->timeout(2)->get($engineUrl.'/health');
-            if (! $health->successful() || $health->json('gallery_version') === $sourceVersion) {
-                return;
-            }
-        } catch (\Throwable) {
-            return;
-        }
-
-        Cache::lock('face-engine-gallery-sync', 120)->get(function () use ($engineUrl, $sourceVersion): void {
-            try {
-                $engineRequest = Http::withHeaders([
-                    'X-Biometric-Secret' => (string) config('biometric.shared_secret'),
-                ]);
-                $health = $engineRequest->connectTimeout(1)->timeout(2)->get($engineUrl.'/health');
-                if ($health->successful() && $health->json('gallery_version') === $sourceVersion) {
-                    return;
-                }
-
-                $employees = Employee::query()
-                    ->select([
-                        'id',
-                        'external_karyawan_id',
-                        'company_id',
-                        'entitasshelter_id',
-                        'cabang_id',
-                        'proyek_id',
-                        'id_karyawan',
-                        'id_absensi',
-                        'nama_karyawan',
-                    ])
-                    ->with(['faceEmbeddings' => function ($query) {
-                        $query->select([
-                            'id',
-                            'employee_id',
-                            'embedding_vector',
-                            'model_name',
-                            'model_version',
-                            'pose_label',
-                            'quality_score',
-                        ])->where('is_active', true);
-                    }])
-                    ->where('status', 'aktif')
-                    ->whereHas('faceEmbeddings', function ($query) {
-                        $query->where('is_active', true);
-                    })
-                    ->orderBy('id')
-                    ->get();
-
-                $payloadEmployees = $employees->map(function (Employee $employee): array {
-                    $embeddings = $employee->faceEmbeddings
-                        ->map(function (FaceEmbedding $embedding): ?array {
-                            $vector = json_decode($embedding->embedding_vector, true);
-                            $modelName = strtolower($embedding->model_name ?: config('biometric.model.name', 'buffalo_s'));
-                            $expectedDimension = $modelName === 'sface' ? 128 : 512;
-
-                            if (! is_array($vector) || count($vector) !== $expectedDimension) {
-                                return null;
-                            }
-
-                            return [
-                                'vector' => $vector,
-                                'model_name' => $modelName,
-                                'model_version' => $embedding->model_version,
-                                'pose_label' => $embedding->pose_label,
-                                'quality_score' => $embedding->quality_score ?? 100.0,
-                            ];
-                        })
-                        ->filter()
-                        ->values()
-                        ->all();
-
-                    return [
-                        'employee_id' => $employee->id,
-                        'external_karyawan_id' => $employee->external_karyawan_id,
-                        'company_id' => $employee->company_id,
-                        'entitasshelter_id' => $employee->entitasshelter_id,
-                        'cabang_id' => $employee->cabang_id,
-                        'proyek_id' => $employee->proyek_id,
-                        'id_karyawan' => $employee->id_karyawan,
-                        'id_absensi' => $employee->id_absensi,
-                        'nama_karyawan' => $employee->nama_karyawan,
-                        'embeddings' => $embeddings,
-                    ];
-                })->filter(fn (array $employee): bool => $employee['embeddings'] !== [])->values()->all();
-
-                $engineRequest->connectTimeout(2)
-                    ->timeout(60)
-                    ->post($engineUrl.'/api/v1/cache/sync', [
-                        'replace_all' => true,
-                        'source_version' => $sourceVersion,
-                        'similarity_threshold' => (float) SystemSetting::get(
-                            'similarity_threshold',
-                            (string) config('biometric.match_threshold', 0.65)
-                        ),
-                        'ambiguity_margin' => (float) SystemSetting::get(
-                            'ambiguity_margin',
-                            (string) config('biometric.margin_threshold', 0.08)
-                        ),
-                        'employees' => $payloadEmployees,
-                    ])
-                    ->throw();
-            } catch (\Throwable $exception) {
-                report($exception);
-            }
-        });
+        $configured = collect(config('mooding.company_ids', []))->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0)->unique()->values();
+        if (! $device) return $configured->all();
+        $assigned = collect($device->allowed_company_ids ?? [])->push($device->location?->company_id)->map(fn ($id) => (int) $id)->filter(fn ($id) => $id > 0);
+        return $assigned->isEmpty() ? $configured->all() : $configured->intersect($assigned)->values()->all();
     }
 
-    private function faceGallerySourceVersion(): string
+    public function masterStatus(Request $request): JsonResponse
     {
-        $moodingVersions = collect(config('mooding.company_ids', []))
-            ->map(fn ($companyId) => SystemSetting::get('mooding_source_version_'.$companyId))
-            ->filter()
-            ->sort()
-            ->values();
-        if ($moodingVersions->isNotEmpty()) {
-            return 'mooding_'.hash('sha256', $moodingVersions->implode('|'));
+        abort_if($this->allowedCompanyIds($this->resolveKioskDevice($request))===[],422,'Company kiosk belum dikonfigurasi.');
+        return response()->json(['version'=>SystemSetting::get('mooding_applied_version')])->header('Cache-Control','no-store');
+    }
+    public function syncMaster(Request $request): JsonResponse
+    {
+        if ($this->allowedCompanyIds($this->resolveKioskDevice($request)) === []) {
+            return response()->json(['message' => 'Company kiosk belum dikonfigurasi.'], 422);
         }
-
-        $activeEmbeddingQuery = FaceEmbedding::query()
-            ->where('is_active', true)
-            ->whereHas('employee', fn ($query) => $query->where('status', 'aktif'));
-
-        $versionParts = [
-            Employee::where('status', 'aktif')->count(),
-            (clone $activeEmbeddingQuery)->count(),
-            (string) (clone $activeEmbeddingQuery)->max('face_embeddings.updated_at'),
-            (string) Employee::where('status', 'aktif')->max('updated_at'),
-            SystemSetting::get('similarity_threshold', (string) config('biometric.match_threshold', 0.65)),
-            SystemSetting::get('ambiguity_margin', (string) config('biometric.margin_threshold', 0.08)),
-        ];
-
-        return 'gallery_'.substr(hash('sha256', implode('|', $versionParts)), 0, 16);
+        try {
+            $summary = Cache::lock('kiosk-master-refresh', 600)->block(5, function () {
+                return $this->moodingIntegration->syncMaster();
+            });
+            if ($summary['failed'] > 0) {
+                return response()->json(['message' => 'Sinkronisasi master Mooding belum lengkap. Periksa log integrasi.'], 503);
+            }
+            return response()->json(['synced' => true, 'summary' => $summary,'version'=>SystemSetting::get('mooding_applied_version')]);
+        } catch (\Throwable $exception) {
+            report($exception);
+            return response()->json(['message' => 'Sinkronisasi Mooding atau Face Engine belum berhasil. Kiosk akan mencoba lagi.'], 503);
+        }
     }
 }

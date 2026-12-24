@@ -11,6 +11,7 @@ use App\Models\SystemSetting;
 use Carbon\Carbon;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -44,21 +45,51 @@ class MoodingIntegrationService
             ?? $recordedAt->format('Y-m-d');
 
         if (! in_array($attendanceType, $this->attendanceTypes(), true)) {
-            throw new RuntimeException('Respons next-type Mooding tidak memuat attendance_type yang valid');
+            $reason = $response->json('reason') ?? $response->json('data.reason');
+            $messages = [
+                'shift_missing' => 'Shift karyawan belum ditetapkan atau belum memiliki jadwal absensi aktif.',
+                'shift_invalid' => 'Jam masuk dan pulang shift tidak valid.',
+                'repeat_or_out_of_order' => 'Absensi terlalu berdekatan dengan absensi sebelumnya. Tunggu sesuai jeda yang diatur.',
+                'type_disabled' => 'Jenis absensi ini dinonaktifkan dalam pengaturan shift.',
+                'outside_schedule' => 'Belum ada jadwal absensi yang sesuai dengan jam saat ini.',
+                'waiting_next_schedule' => 'Absensi sebelumnya sudah tercatat. Belum waktunya absensi berikutnya.',
+                'attendance_complete' => 'Seluruh absensi yang tersedia untuk hari kerja ini sudah selesai.',
+                'manual_selection' => 'Belum ada jadwal absensi yang sesuai dengan jam dan riwayat saat ini.',
+            ];
+            if (isset($messages[$reason ?? ''])) {
+                $shiftName = $response->json('shift_name');
+                $schedule = $response->json('schedule');
+                $message = $messages[$reason];
+                if (is_string($shiftName) && $shiftName !== '') $message .= ' Shift: '.$shiftName.'.';
+                if (is_array($schedule) && !empty($schedule['clock_in']) && !empty($schedule['clock_out'])) {
+                    $message .= ' Jadwal '.$schedule['clock_in'].' - '.$schedule['clock_out'].'.';
+                }
+                throw new \DomainException($message);
+            }
+            throw new RuntimeException('Respons next-type Mooding tidak valid');
         }
 
         return [$attendanceType, $workDate];
     }
 
+    public function verifyPin(Employee $employee,string $pin,string $idempotencyKey): string
+    {
+        $response=$this->request('POST','/api/integrations/face-attendance/verify-pin',[
+            'company_id'=>$employee->company_id,'external_karyawan_id'=>$employee->external_karyawan_id,'pin'=>$pin,'idempotency_key'=>$idempotencyKey,
+        ]);
+        if($response->status()===429)throw new \DomainException('Terlalu banyak percobaan PIN. Tunggu 5 menit.');
+        if(in_array($response->status(),[401,403,422],true))throw new \DomainException('ID atau PIN tidak valid.');
+        if(!$response->successful()||$response->json('verified')!==true||!is_string($response->json('pin_proof')))throw new RuntimeException('Verifikasi PIN Mooding tidak tersedia.');
+        return $response->json('pin_proof');
+    }
     public function pushEvents(iterable $events): array
     {
         $events = collect($events)->values();
         $results = [];
 
         foreach ($events->chunk(20) as $chunk) {
-            $payload = ['events' => $chunk->map(fn(AttendanceEvent $event): array => $this->eventPayload($event))->all()];
-
             try {
+                $payload = ['events' => $chunk->map(fn(AttendanceEvent $event): array => $this->eventPayload($event))->all()];
                 $response = $this->request('POST', (string) config('mooding.events_path'), $payload);
                 $response->throw();
                 $responseResults = collect($response->json('results', []))->keyBy('idempotency_key');
@@ -90,7 +121,8 @@ class MoodingIntegrationService
                 }
             } catch (\Throwable $exception) {
                 foreach ($chunk as $event) {
-                    $this->markFailed($event, $exception->getMessage(), true);
+                    $retryable=!($exception instanceof \Illuminate\Http\Client\RequestException) || $exception->response->status()>=500 || $exception->response->status()===429;
+                    $this->markFailed($event, $exception->getMessage(), $retryable);
                     $results[$event->id] = false;
                 }
             }
@@ -100,6 +132,11 @@ class MoodingIntegrationService
     }
 
     public function syncMaster(?array $companyIds = null): array
+    {
+        return Cache::lock('mooding-master-gallery-sync', 600)->block(5, fn () => $this->pullMaster($companyIds));
+    }
+
+    private function pullMaster(?array $companyIds): array
     {
         $companyIds ??= config('mooding.company_ids', []);
         if ($companyIds === []) {
@@ -114,7 +151,8 @@ class MoodingIntegrationService
                 if ($knownSourceVersion) {
                     $query['source_version'] = $knownSourceVersion;
                 }
-                $path = str_replace('{company}', (string) $companyId, (string) config('mooding.master_sync_path'));
+                $path = (string) config('mooding.master_sync_path');
+                $path = str_contains($path, '{company}') ? str_replace('{company}', (string) $companyId, $path) : rtrim($path, '/').'/'.$companyId;
                 $response = $this->request('GET', $path, null, $query);
                 if ($response->status() === 304 || $response->json('unchanged') === true) {
                     $summary['companies']++;
@@ -122,6 +160,9 @@ class MoodingIntegrationService
                 }
                 $response->throw();
                 $data = $response->json('data', $response->json());
+                if (! is_array($data) || (int) ($data['company_id'] ?? 0) !== (int) $companyId || ! is_array($data['employees'] ?? null) || ! is_array($data['shifts'] ?? null)) {
+                    throw new RuntimeException('Snapshot master Mooding tidak valid.');
+                }
                 $employees = collect($data['employees'] ?? $data['karyawans'] ?? []);
                 $shifts = collect($data['shifts'] ?? []);
                 $sourceVersion = (string) ($data['source_version'] ?? $response->json('source_version', ''));
@@ -166,17 +207,25 @@ class MoodingIntegrationService
                             ['company_id' => $companyId, 'external_shift_id' => $externalShiftId],
                             [
                                 'shift_name' => $shift['shift_name'] ?? $shift['name'] ?? 'Shift ' . $externalShiftId,
-                                'start_time' => $shift['start_time'],
-                                'end_time' => $shift['end_time'],
+                                'start_time' => $shift['start_time'] ?? null,
+                                'end_time' => $shift['end_time'] ?? null,
                                 'break_start_time' => $shift['break_start_time'] ?? null,
                                 'break_end_time' => $shift['break_end_time'] ?? null,
-                                'is_overnight' => $shift['is_overnight'] ?? false,
+                                'overtime_start_time' => $shift['overtime_start_time'] ?? null,
+                                'overtime_end_time' => $shift['overtime_end_time'] ?? null,
+                                'is_overnight' => $shift['is_overnight'] ?? ($shift['start_time'] && $shift['end_time'] && $shift['end_time'] < $shift['start_time']),
                                 'synced_at' => now(),
                             ]
                         );
                     }
                 });
 
+                if(is_array($data['settings']??null)){
+                    SystemSetting::set('mooding_biometric_'.$companyId,json_encode([
+                        'similarity_threshold'=>max(0.65,min(0.95,(float)($data['settings']['similarity_threshold']??0.65))),
+                        'ambiguity_margin'=>max(0.08,min(0.25,(float)($data['settings']['ambiguity_margin']??0.08))),
+                    ],JSON_THROW_ON_ERROR));
+                }
                 if ($sourceVersion !== '') {
                     SystemSetting::set('mooding_source_version_' . $companyId, $sourceVersion);
                 }
@@ -203,8 +252,13 @@ class MoodingIntegrationService
             }
         }
 
-        if ($summary['companies'] > 0) {
-            $this->syncFaceEngineGallery();
+        if ($summary['companies'] > 0 && $summary['failed'] === 0) {
+            $policies=collect(config('mooding.company_ids',[]))->map(fn($id)=>json_decode((string)SystemSetting::get('mooding_biometric_'.$id,'{}'),true)?:[]);
+            SystemSetting::set('similarity_threshold',(string)$policies->max(fn($policy)=>$policy['similarity_threshold']??(float)config('biometric.match_threshold',0.65)));
+            SystemSetting::set('ambiguity_margin',(string)$policies->max(fn($policy)=>$policy['ambiguity_margin']??(float)config('biometric.margin_threshold',0.08)));
+            $gallery=$this->syncFaceEngineGallery();
+            $versions=collect(config('mooding.company_ids',[]))->mapWithKeys(fn($id)=>[(string)$id=>SystemSetting::get('mooding_source_version_'.$id)])->all();
+            SystemSetting::set('mooding_applied_version',hash('sha256',json_encode([$versions,$gallery['gallery_version']??null],JSON_THROW_ON_ERROR)));
         }
 
         return $summary;
@@ -213,7 +267,9 @@ class MoodingIntegrationService
     public function syncFaceEngineGallery(): array
     {
         $employees = Employee::query()
-            ->with(['faceEmbeddings' => fn($query) => $query->where('is_active', true)])
+            ->whereIn('company_id', config('mooding.company_ids', []))
+            ->orderBy('id')
+            ->with(['faceEmbeddings' => fn($query) => $query->where('is_active', true)->orderBy('id')])
             ->where('status', 'aktif')
             ->whereHas('faceEmbeddings', fn($query) => $query->where('is_active', true))
             ->get();
@@ -237,22 +293,29 @@ class MoodingIntegrationService
                 ])->all(),
             ];
         })->all();
-        $sourceVersions = collect(config('mooding.company_ids', []))
-            ->map(fn($companyId) => SystemSetting::get('mooding_source_version_' . $companyId))
-            ->filter()
-            ->sort()
-            ->implode('|');
-        $sourceVersion = 'mooding_' . hash('sha256', $sourceVersions !== '' ? $sourceVersions : json_encode($payloadEmployees));
+        $threshold = (float) SystemSetting::get('similarity_threshold', (string) config('biometric.match_threshold', 0.65));
+        $margin = (float) SystemSetting::get('ambiguity_margin', (string) config('biometric.margin_threshold', 0.08));
+        $sourceVersion = 'mooding_' . hash('sha256', json_encode([$payloadEmployees, $threshold, $margin], JSON_THROW_ON_ERROR));
         $engineUrl = rtrim((string) config('biometric.engine_url'), '/');
-        $response = Http::withHeaders([
+        $client = Http::withHeaders([
             'X-Biometric-Secret' => (string) config('biometric.shared_secret'),
-        ])->connectTimeout(5)->timeout(60)->post($engineUrl . '/api/v1/cache/sync', [
+        ])->connectTimeout(5)->timeout(60);
+        $health = $client->get($engineUrl . '/health');
+        if ($health->successful() && $health->json('gallery_version') === $sourceVersion) {
+            return $health->json();
+        }
+        $response = $client->post($engineUrl . '/api/v1/cache/sync', [
             'replace_all' => true,
             'source_version' => $sourceVersion,
+            'similarity_threshold' => $threshold,
+            'ambiguity_margin' => $margin,
             'employees' => $payloadEmployees,
         ]);
         $response->throw();
 
+        if ($response->json('gallery_version') !== $sourceVersion || $response->json('status') !== 'ok') {
+            throw new RuntimeException('Gallery Face Engine belum terkonfirmasi.');
+        }
         return $response->json();
     }
 
@@ -297,7 +360,7 @@ class MoodingIntegrationService
             $snapshotMime = Storage::disk('public')->mimeType($event->proof_photo_path) ?: 'image/jpeg';
         }
 
-        return [
+        $payload = [
             'idempotency_key' => $event->idempotency_key,
             'company_id' => $event->company_id,
             'external_karyawan_id' => $event->employee->external_karyawan_id,
@@ -314,10 +377,28 @@ class MoodingIntegrationService
             'snapshot_base64' => $snapshotBase64,
             'snapshot_mime' => $snapshotMime,
         ];
+        if($event->auth_method==='fallback_pin')$payload['pin_proof']=$event->pin_proof;
+        return $payload;
     }
 
     private function replaceEmbeddings(Employee $employee, array $embeddings): void
     {
+        $incoming = collect($embeddings)->filter(fn ($item) => is_array($item))
+            ->map(fn ($item) => [
+                'vector' => $item['vector'] ?? $item['embedding_vector'] ?? $item,
+                'model_name' => strtolower((string) ($item['model_name'] ?? config('biometric.model.name'))),
+                'model_version' => $item['model_version'] ?? config('biometric.model.version'),
+                'pose_label' => $item['pose_label'] ?? 'front',
+                'quality_score' => (float) ($item['quality_score'] ?? 100),
+            ])->filter(fn ($item) => is_array($item['vector']) && count($item['vector']) === ($item['model_name'] === 'sface' ? 128 : 512))->values();
+        $existing = $employee->faceEmbeddings()->where('is_active', true)->orderBy('id')->get()->map(fn ($item) => [
+            'vector' => json_decode($item->embedding_vector, true),
+            'model_name' => $item->model_name,
+            'model_version' => $item->model_version,
+            'pose_label' => $item->pose_label,
+            'quality_score' => (float) ($item->quality_score ?? 100),
+        ]);
+        if ($incoming->all() === $existing->all()) return;
         $employee->faceEmbeddings()->update(['is_active' => false]);
         foreach ($embeddings as $index => $embedding) {
             $vector = $embedding['vector'] ?? $embedding['embedding_vector'] ?? $embedding;

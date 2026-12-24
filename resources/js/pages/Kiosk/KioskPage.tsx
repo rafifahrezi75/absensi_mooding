@@ -23,7 +23,6 @@ import {
   loadFaceDetectionModel,
   recognizeFaceWithPython,
 } from '@/lib/biometricEngine';
-import { cacheEmployees, getCachedEmployees } from '@/lib/offlineQueue';
 import axios from 'axios';
 import { toast } from 'sonner';
 import { formatLateLabel } from '@/lib/utils';
@@ -42,6 +41,11 @@ export function KioskPage({ machineMode = false }: { machineMode?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  const [masterReady, setMasterReady] = useState(false);
+  const masterReadyRef = useRef(false);
+  const refreshingRef = useRef(false);
+  const nextRefreshAtRef = useRef(0);
+  const masterVersionRef = useRef<string | null>(null);
   const [config, setConfig] = useState<any>(null);
   const [cachedEmployees, setCachedEmployees] = useState<any[]>([]);
   const [cameraActive, setCameraActive] = useState<boolean>(false);
@@ -79,8 +83,20 @@ export function KioskPage({ machineMode = false }: { machineMode?: boolean }) {
   const serverOnlyTimerRef = useRef<number>(0);
 
   useEffect(() => {
-    loadConfig();
-    loadEmployees();
+    refreshMaster();
+    const masterInterval = window.setInterval(() => {
+      if (Date.now() >= nextRefreshAtRef.current) void refreshMaster();
+    }, 2000);
+    window.addEventListener('online', refreshMaster);
+    const versionInterval = window.setInterval(async () => {
+      if (refreshingRef.current || !masterReadyRef.current) return;
+      try {
+        const res = await axios.get('/api/kiosk/master-status', {timeout:4000});
+        if (res.data.version && res.data.version !== masterVersionRef.current) {
+          nextRefreshAtRef.current = 0;
+        }
+      } catch {}
+    }, 5000);
     startCamera();
     loadFaceDetectionModel().catch(() => {});
     const engineHealthInterval = window.setInterval(async () => {
@@ -91,6 +107,9 @@ export function KioskPage({ machineMode = false }: { machineMode?: boolean }) {
     return () => {
       stopCamera();
       window.clearInterval(engineHealthInterval);
+      window.clearInterval(masterInterval);
+      window.clearInterval(versionInterval);
+      window.removeEventListener('online', refreshMaster);
       if (errorCooldownTimeoutRef.current !== null) {
         window.clearTimeout(errorCooldownTimeoutRef.current);
       }
@@ -102,13 +121,6 @@ export function KioskPage({ machineMode = false }: { machineMode?: boolean }) {
       }
     };
   }, []);
-
-  const loadConfig = async () => {
-    try {
-      const res = await axios.get('/api/kiosk/config');
-      setConfig(res.data);
-    } catch (err) {}
-  };
 
   useEffect(() => {
     const faceBoxInterval = window.setInterval(async () => {
@@ -148,37 +160,41 @@ export function KioskPage({ machineMode = false }: { machineMode?: boolean }) {
     return () => window.clearInterval(faceBoxInterval);
   }, [cameraActive, isFallbackOpen]);
 
-  const loadEmployees = async () => {
+  const refreshMaster = async () => {
+    if (refreshingRef.current || scanLockRef.current || isDetectingRef.current) return;
+    refreshingRef.current = true;
+    nextRefreshAtRef.current = Date.now() + 60000;
+    masterReadyRef.current = false;
+    setMasterReady(false);
     try {
-      const local = await getCachedEmployees();
-      if (local && local.length > 0) {
-        setCachedEmployees(local);
+      const masterRes = await axios.post('/api/kiosk/master-sync', {}, { timeout: 180000 });
+      const [configRes, employeesRes, health] = await Promise.all([
+        axios.get('/api/kiosk/config'),
+        axios.get('/api/kiosk/employees-cache'),
+        checkPythonEngineHealth(),
+      ]);
+      const ids = configRes.data.allowed_company_ids;
+      if (!Array.isArray(ids) || !ids.length || !health.available) {
+        throw new Error('Company atau Face Engine belum siap.');
       }
-
-      if (navigator.onLine) {
-        const res = await axios.get('/api/kiosk/employees-cache');
-        if (res.data.employees) {
-          setCachedEmployees(res.data.employees);
-          await cacheEmployees(res.data.employees);
-        }
-      }
-
-      const checkEngine = async () => {
-        const pyStatus = await checkPythonEngineHealth();
-        if (pyStatus.available) {
-          setPythonEngineActive(true);
-        } else {
-          setPythonEngineActive(false);
-          setTimeout(async () => {
-            const retryStatus = await checkPythonEngineHealth();
-            if (retryStatus.available) {
-              setPythonEngineActive(true);
-            }
-          }, 2000);
-        }
-      };
-      checkEngine();
-    } catch (err) {}
+      setConfig(configRes.data);
+      setCachedEmployees(employeesRes.data.employees ?? []);
+      setPythonEngineActive(true);
+      masterVersionRef.current = masterRes.data.version ?? null;
+      masterReadyRef.current = true;
+      setMasterReady(true);
+    } catch (err: any) {
+      nextRefreshAtRef.current = Date.now() + 20000;
+      toast.error(err.response?.data?.message || err.message || 'Sinkronisasi master belum berhasil.', { id: 'kiosk-master-sync' });
+      setChallengeUI({
+        text: 'Sinkronisasi belum berhasil',
+        subtext: 'Kiosk akan mencoba kembali secara otomatis',
+        badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+        borderClass: 'border-amber-400 scale-100',
+      });
+    } finally {
+      refreshingRef.current = false;
+    }
   };
 
   const startCamera = async () => {
@@ -290,7 +306,7 @@ export function KioskPage({ machineMode = false }: { machineMode?: boolean }) {
     challengeType: string = 'FRONTAL',
     challengeFrames: Blob[] = []
   ) => {
-    if (scanLockRef.current) return;
+    if (scanLockRef.current || !masterReadyRef.current) return;
     scanLockRef.current = true;
     setScanStatus('scanning');
 
@@ -298,8 +314,14 @@ export function KioskPage({ machineMode = false }: { machineMode?: boolean }) {
       const minRequired = challengeType === 'FRONTAL' ? 1 : Math.min(config?.settings?.min_consistent_frames || 1, config?.settings?.capture_frame_count || 1);
       const frames = [...challengeFrames];
       if (frames.length >= minRequired) {
-        const companyId = config?.location?.company_id || 1;
-        const allowedCompanyIds = [companyId];
+        const allowedCompanyIds: number[] = (config?.allowed_company_ids ?? []).map(Number);
+        const companyId = allowedCompanyIds.includes(Number(config?.location?.company_id))
+          ? Number(config.location.company_id)
+          : allowedCompanyIds[0];
+        if (!companyId) {
+          beginErrorCooldown('Company kiosk belum tersedia.', 'error');
+          return;
+        }
         const proyekId = config?.location?.proyek_id;
         const cabangId = config?.location?.cabang_id;
 
@@ -330,8 +352,17 @@ export function KioskPage({ machineMode = false }: { machineMode?: boolean }) {
           );
           return;
         } else if (recRes.decision === 'VERIFIED' && recRes.employee) {
-          executeAttendanceTap(
-            recRes.employee,
+          const localEmployee = cachedEmployees.find((employee) =>
+            Number(employee.id) === Number(recRes.employee.employee_id ?? recRes.employee.id) &&
+            Number(employee.external_karyawan_id) === Number(recRes.employee.external_karyawan_id) &&
+            Number(employee.company_id) === Number(recRes.employee.company_id)
+          );
+          if (!localEmployee) {
+            beginErrorCooldown('Identitas gallery belum sinkron. Tunggu pembaruan data.', 'warning');
+            return;
+          }
+          await executeAttendanceTap(
+            localEmployee,
             recRes.confidence_score || recRes.top1_score || 0.85,
             recRes.is_cross_location,
             recRes,
@@ -400,7 +431,7 @@ export function KioskPage({ machineMode = false }: { machineMode?: boolean }) {
         return;
       }
 
-      if (!pythonEngineActive) {
+      if (!masterReadyRef.current || !pythonEngineActive) {
         return;
       }
 
@@ -410,7 +441,7 @@ export function KioskPage({ machineMode = false }: { machineMode?: boolean }) {
       if (!hasRegisteredFaces) {
         setChallengeUI({
           text: 'Belum Ada Wajah Terdaftar',
-          subtext: 'Daftarkan wajah karyawan melalui Panel HRD',
+          subtext: 'Daftarkan wajah karyawan melalui Mooding',
           badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
           borderClass: 'border-amber-400 scale-100',
         });
@@ -576,6 +607,10 @@ export function KioskPage({ machineMode = false }: { machineMode?: boolean }) {
 
     try {
       const res = await axios.post('/api/kiosk/attendance-tap', payload);
+      if (!['synced', 'duplicate_ignored', 'already_clocked_in'].includes(res.data.status)) {
+        beginErrorCooldown(res.data.message || 'Absensi belum dikonfirmasi Mooding.', 'warning');
+        return;
+      }
       showSuccessResult({
         ...res.data,
         proof_photo_url: res.data.proof_photo_url || proofPhotoBase64,
@@ -654,8 +689,6 @@ export function KioskPage({ machineMode = false }: { machineMode?: boolean }) {
     <KioskLayout
       machineMode={machineMode}
       locationInfo={config?.location}
-      onOpenHrdModal={stopCamera}
-      onCloseHrdModal={startCamera}
     >
       <div className={`mooding-kiosk-content flex w-full flex-1 flex-col p-3 md:p-5 ${machineMode ? 'mooding-machine-content' : ''}`}>
         <div className="flex-1 flex flex-col items-center justify-center">
@@ -741,7 +774,7 @@ export function KioskPage({ machineMode = false }: { machineMode?: boolean }) {
                 variant="outline"
                 className="bg-black/40 text-white/90 border-white/20 backdrop-blur-md px-3 py-1 text-xs"
               >
-                {cachedEmployees.filter((e: any) => e.has_biometric || (e.embeddings && e.embeddings.length > 0)).length} Wajah Terdaftar
+                {masterReady ? cachedEmployees.filter((e: any) => e.has_biometric || (e.embeddings && e.embeddings.length > 0)).length + ' Wajah Terdaftar' : 'Sinkronisasi Master'}
               </Badge>
             </div>
 

@@ -1,41 +1,28 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Lock, Wifi, WifiOff, Clock, Shield, Moon, Sun, RefreshCw } from 'lucide-react';
+import { Wifi, WifiOff, Clock, Moon, Sun, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { useTheme } from '@/context/theme-provider';
 import { getOfflineQueueCount, syncOfflineQueue } from '@/lib/offlineQueue';
-import axios from 'axios';
 import { toast } from 'sonner';
 
 interface KioskLayoutProps {
   children: React.ReactNode;
   locationInfo?: any;
   machineMode?: boolean;
-  onOpenHrdModal?: () => void;
-  onCloseHrdModal?: () => void;
 }
 
 export function KioskLayout({
   children,
   locationInfo,
   machineMode = false,
-  onOpenHrdModal,
-  onCloseHrdModal,
 }: KioskLayoutProps) {
-  const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
 
   const [currentTime, setCurrentTime] = useState<string>('');
   const [currentDate, setCurrentDate] = useState<string>('');
   const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
   const [queueCount, setQueueCount] = useState<number>(0);
-  const [isPinModalOpen, setIsPinModalOpen] = useState<boolean>(false);
-  const [hrdPin, setHrdPin] = useState<string>('');
-  const [pinError, setPinError] = useState<string>('');
-  const [isVerifying, setIsVerifying] = useState<boolean>(false);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
   useEffect(() => {
@@ -114,54 +101,11 @@ export function KioskLayout({
     }
   };
 
-  const openHrdPinModal = () => {
-    onOpenHrdModal?.();
-    setIsPinModalOpen(true);
-  };
-
-  const closeHrdPinModal = () => {
-    setIsPinModalOpen(false);
-    setHrdPin('');
-    setPinError('');
-    onCloseHrdModal?.();
-  };
-
-  const handleVerifyPin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!hrdPin) return;
-
-    setIsVerifying(true);
-    setPinError('');
-
-    try {
-      const res = await axios.post('/api/kiosk/auth-verify', { pin: hrdPin });
-      if (res.data.success) {
-        localStorage.setItem('hrd_token', res.data.token);
-        localStorage.setItem('hrd_session_user', JSON.stringify(res.data.user));
-        axios.defaults.headers.common['Authorization'] = `Bearer ${res.data.token}`;
-        toast.success('Kunci Kiosk terbuka');
-        setIsPinModalOpen(false);
-        setHrdPin('');
-        onOpenHrdModal?.();
-        navigate('/hrd/dashboard');
-      }
-    } catch (err: any) {
-      setPinError(err.response?.data?.message || 'PIN HRD tidak sesuai');
-    } finally {
-      setIsVerifying(false);
-    }
-  };
-
   return (
     <div className={`mooding-kiosk-shell ${machineMode ? 'mooding-machine-shell' : ''} flex min-h-screen select-none flex-col text-foreground`}>
       <header className="mooding-topbar sticky top-0 z-30 flex h-14 items-center justify-between px-3 shadow-md">
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={openHrdPinModal}
-            className="flex items-center gap-2.5 px-2 py-1 text-left text-white transition-colors hover:bg-white/10 focus:outline-none"
-            title="Klik untuk membuka panel HRD"
-          >
+          <div className="flex items-center gap-2.5 px-2 py-1 text-left text-white">
             <img src="/mooding-ui/mooding-mark.png" className="h-9 w-10 object-contain" alt="Mooding" />
             <div>
               <div className="text-sm font-semibold tracking-tight">
@@ -173,7 +117,7 @@ export function KioskLayout({
                 <span className="capitalize">{locationInfo?.location_type || 'Kiosk'}</span>
               </div>
             </div>
-          </button>
+          </div>
         </div>
 
         <img src="/mooding-ui/mooding-logo.png" className="pointer-events-none absolute left-1/2 h-12 max-w-40 -translate-x-1/2 object-contain" alt="Mooding" />
@@ -223,82 +167,11 @@ export function KioskLayout({
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </Button>
 
-            <Button
-              data-machine-hidden={machineMode ? 'true' : undefined}
-              variant="outline"
-              size="sm"
-              className="gap-1.5 text-xs font-medium h-8"
-              onClick={openHrdPinModal}
-            >
-              <Lock className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Panel HRD</span>
-            </Button>
           </div>
         </div>
       </header>
 
       <main className="m-1 flex flex-1 flex-col border border-[#7c310d] bg-[#eef0f5] shadow-inner">{children}</main>
-
-      <Dialog open={isPinModalOpen} onOpenChange={closeHrdPinModal}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Lock className="h-5 w-5 text-primary" />
-              <span>Buka Kunci Panel HRD</span>
-            </DialogTitle>
-            <DialogDescription>
-              Masukkan PIN Admin atau HRD untuk mengakses pengaturan perangkat dan data biometrik.
-            </DialogDescription>
-          </DialogHeader>
-
-          <form onSubmit={handleVerifyPin} className="space-y-4 pt-2">
-            <div className="space-y-2">
-              <Input
-                type="password"
-                maxLength={8}
-                placeholder="Masukkan 6-digit PIN"
-                value={hrdPin}
-                onChange={(e) => setHrdPin(e.target.value)}
-                className="text-center text-2xl tracking-widest font-mono h-12"
-                autoFocus
-              />
-              {pinError && <div className="text-xs text-destructive text-center font-medium">{pinError}</div>}
-            </div>
-
-            <div className="grid grid-cols-3 gap-2 pt-1">
-              {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'].map((k) => (
-                <Button
-                  key={k}
-                  type="button"
-                  variant="outline"
-                  className="h-11 text-base font-semibold"
-                  onClick={() => {
-                    if (k === 'C') setHrdPin('');
-                    else if (k === '⌫') setHrdPin((prev) => prev.slice(0, -1));
-                    else if (hrdPin.length < 8) setHrdPin((prev) => prev + k);
-                  }}
-                >
-                  {k}
-                </Button>
-              ))}
-            </div>
-
-            <div className="flex gap-2 pt-2">
-              <Button
-                type="button"
-                variant="ghost"
-                className="w-1/2"
-                onClick={closeHrdPinModal}
-              >
-                Batal
-              </Button>
-              <Button type="submit" className="w-1/2" disabled={isVerifying || hrdPin.length < 4}>
-                {isVerifying ? 'Memeriksa...' : 'Buka Kunci'}
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

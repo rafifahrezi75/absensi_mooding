@@ -18,6 +18,8 @@ Route::prefix('integrations/face-attendance')->middleware('hmac')->group(functio
 });
 
 Route::prefix('kiosk')->group(function () {
+    Route::get('/master-status', [KioskController::class, 'masterStatus'])->middleware('throttle:30,1');
+    Route::post('/master-sync', [KioskController::class, 'syncMaster'])->middleware('throttle:6,1');
     Route::get('/config', [KioskController::class, 'config']);
     Route::post('/auth-verify', [KioskController::class, 'verifyHrdPin'])
         ->middleware([StartSession::class, 'throttle:10,1']);
@@ -59,3 +61,5 @@ Route::prefix('hrd')->middleware([StartSession::class])->group(function () {
         Route::delete('/master-data/entities/{businessEntity}', [MasterDataController::class, 'destroyEntity']);
     });
 });
+
+Route::post('/integrations/face-attendance/master-changed', [\App\Http\Controllers\Api\MasterWebhookController::class, 'receive'])->middleware('throttle:120,1');

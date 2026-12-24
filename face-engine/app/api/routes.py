@@ -144,6 +144,10 @@ async def enroll_face(
 
         status_str, face = recognizer.extract_face(img_bgr)
         if status_str != "ok" or face is None:
+            print(
+                f"[ENROLL REJECTED] pose={normalized_pose} face_status={status_str}",
+                flush=True,
+            )
             if status_str == "no_face":
                 raise HTTPException(status_code=400, detail="Tidak ada wajah terdeteksi pada gambar")
             elif status_str == "multiple_faces":
@@ -157,6 +161,11 @@ async def enroll_face(
             expected_pose=normalized_pose,
         )
         if not is_valid:
+            print(
+                f"[ENROLL REJECTED] pose={normalized_pose} code={q_code} "
+                f"message={q_msg} metrics={q_metrics}",
+                flush=True,
+            )
             raise HTTPException(status_code=400, detail=f"{q_code}: {q_msg}")
 
         emb = recognizer.get_embedding(face)
@@ -205,12 +214,13 @@ async def enroll_face(
 
     other_vectors = {}
     for other_id, protos in matcher.employee_prototypes.items():
-        if other_id != external_karyawan_id and protos:
+        employee = matcher.employees.get(other_id, {})
+        if employee.get("external_karyawan_id") != external_karyawan_id and protos:
             other_vectors[other_id] = protos[0].vector
 
     contaminated, conflict_id, sim = check_enrollment_cross_contamination(
         fused_mean,
-        external_karyawan_id,
+        -1,
         other_vectors,
         contamination_threshold=0.72
     )
