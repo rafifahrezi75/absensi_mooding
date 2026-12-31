@@ -1,184 +1,208 @@
 # Mooding Face Engine
 
-Mode utama aplikasi ini adalah mesin kamera absensi. Aplikasi utama menyimpan master karyawan dan aturan absensi; proyek ini menjalankan kamera, liveness, pencocokan embedding, dan mengirim event absensi.
+Layanan **Python FastAPI** mandiri untuk pengenalan wajah (`InsightFace buffalo_s` + `OpenCV SFace`), pencarian vektor (`FAISS`), deteksi liveness & anti-spoofing, serta cache gallery SQLite lokal.
 
-## Mode mesin
+Seluruh frontend Kiosk, halaman HRD/Admin, database master karyawan, penyimpanan foto/embedding (`karyawan_face_embeddings`), dan pencatatan absensi final berada di aplikasi utama **Mooding (`Cashfllow-Kisha`)**. Proyek `absensi_mooding` murni berfungsi sebagai mesin biometrik.
 
-Buka `https://HOST/machine` pada perangkat kamera. Mode ini mempertahankan header Mooding, memperbesar kamera hingga hampir penuh layar, dan menyembunyikan akses Panel HRD. Route `/kiosk` tetap dipertahankan untuk kompatibilitas lokal selama migrasi.
+---
 
-## Kontrak integrasi aplikasi utama
+## Arsitektur Integrasi dengan Mooding
 
-Semua request ke engine memakai header `X-Biometric-Secret` dan HTTPS. Jangan kirim secret di URL atau kode frontend yang dapat dibaca publik.
-
-### 1. Health check
-
-```http
-GET /api/face-engine/health
-X-Biometric-Secret: <FACE_ENGINE_SECRET>
+```text
+Browser Kiosk / HRD Mooding
+        |
+        v
+Laravel Backend Mooding (AbsensiGlobalController + FaceAttendanceTransport)
+        |  HTTP/HTTPS + Header: X-Biometric-Secret
+        v
+Python Face Engine (app.main:app di port 8005)
+   ├── InsightFace (buffalo_s) + OpenCV SFace + YuNet
+   └── FAISS Index + SQLite cache (./data/local_cache.sqlite3)
 ```
 
-Output berisi status model, versi model, jumlah karyawan/vector yang sedang tercache, dan `gallery_version`.
+- Browser Kiosk **tidak** memanggil Face Engine secara langsung; seluruh request melewati backend Mooding (`FaceAttendanceTransport.php`).
+- Pada mode non-lokal (`APP_ENV` Mooding selain `local`/`testing`), Mooding mewajibkan `FACE_ATTENDANCE_ENGINE_URL` menggunakan **HTTPS** (misalnya via Nginx reverse proxy ke `http://127.0.0.1:8005`).
 
-### 2. Pendaftaran wajah
+---
 
-Pendaftaran dimulai dari aplikasi utama, bukan dari panel mesin. Kirim 3--5 foto pose `front`, `slight_left`, dan `slight_right` ke proxy berikut:
+## Menjalankan Face Engine
 
-```http
-POST /api/face-engine/api/v1/enroll
-Content-Type: multipart/form-data
-X-Biometric-Secret: <FACE_ENGINE_SECRET>
+### Windows (Lokal)
 
-external_karyawan_id=7812
-pose_label=front
-images[]=@front-1.jpg
-images[]=@front-2.jpg
-images[]=@front-3.jpg
+Jalankan launcher di root proyek:
+
+```bat
+run.bat
 ```
 
-Engine memvalidasi satu wajah, kualitas, pose, blur, brightness, outlier, dan benturan identitas. Output mengandung `embeddings`, `prototypes`, `mean_embedding`, metadata kualitas, serta versi model. Aplikasi utama menyimpan hasil pendaftaran dan mengirim data gallery ke `/api/face-engine/api/v1/cache/sync`.
+Script `run.bat` otomatis berpindah ke folder `face-engine/`, memakai `.venv\Scripts\python.exe` jika tersedia, lalu menjalankan:
 
-Embedding adalah vector float hasil model, bukan foto. Simpan sebagai JSON array atau binary terenkripsi di sisi server. Jangan menaruh embedding di localStorage atau mengirimkannya ke browser selain saat benar-benar diperlukan.
+```bat
+uvicorn app.main:app --host 127.0.0.1 --port 8005
+```
 
-### 3. Sinkronisasi gallery
+> **Penting:** Selalu jalankan `uvicorn` dengan working directory di dalam `face-engine/` (sudah otomatis ditangani `run.bat`) agar `face-engine/.env`, `./models`, dan `./data/local_cache.sqlite3` terbaca dengan benar.
+
+### Manual / Linux VPS
+
+```bash
+cd face-engine
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --host 127.0.0.1 --port 8005
+```
+
+---
+
+## Konfigurasi `.env` (Face Engine & Mooding)
+
+Salin `face-engine/.env.example` menjadi `face-engine/.env`. Pastikan konfigurasi kedua aplikasi saling cocok:
+
+| Variabel di `face-engine/.env` | Variabel di `.env` Mooding | Keterangan |
+|---|---|---|
+| `APP_PORT=8005` | `FACE_ATTENDANCE_ENGINE_URL=http://127.0.0.1:8005` | URL engine yang dipanggil backend Mooding (wajib `https://` di production). |
+| `BIOMETRIC_SHARED_SECRET=<secret-min-32-karakter>` | `FACE_ATTENDANCE_BIOMETRIC_SECRET=<secret-yang-sama>` | Secret autentikasi header `X-Biometric-Secret` dan HMAC attestation. Wajib **minimal 32 karakter** dan identik di kedua aplikasi. |
+| `CORS_ORIGINS=...` | - | Daftar origin CORS jika diakses lintas origin saat pengembangan. |
+| `MODEL_NAME=buffalo_s` | - | Model utama pengenalan wajah. |
+| `MODELS_DIR=./models` | - | Lokasi file ONNX model (`buffalo_s`, `face_detection_yunet_2023mar.onnx`, `face_recognition_sface_2021dec.onnx`). |
+| `DATABASE_PATH=./data/local_cache.sqlite3` | - | File cache SQLite gallery lokal milik Face Engine. |
+| `SIMILARITY_THRESHOLD=0.50` | - | Batas default kemiripan cosine (dapat di-override saat `/api/v1/cache/sync`). |
+| `AMBIGUITY_MARGIN=0.08` | - | Selisih minimum skor top-1 vs top-2 agar tidak dianggap ambigu. |
+| `ENABLE_LIVENESS=true` | - | Mengaktifkan validasi liveness di server. |
+
+---
+
+## Kontrak Endpoint API
+
+Semua endpoint di bawah ini (kecuali `GET /health`) wajib mengirim header:
 
 ```http
-POST /api/face-engine/api/v1/cache/sync
+X-Biometric-Secret: <BIOMETRIC_SHARED_SECRET>
+```
+
+### 1. Health Check
+
+```http
+GET /health
+```
+
+Mengembalikan status engine untuk dipantau Mooding (`/api/absensi-global/health` dan `kioskConfig`), termasuk:
+- `status` (`"ok"`), `model_name`, `model_version`
+- `model_loaded`, `second_model_loaded`
+- `liveness_enabled`, `passive_anti_spoof_enabled`
+- `cached_employees`, `cached_vectors`, `cached_secondary_vectors`, `cached_prototypes`
+- `vector_backend` (`"faiss"`), `gallery_version`, `server_time`
+
+> Jika `gallery_version` kosong atau `cached_employees == 0`, Mooding otomatis memicu sinkronisasi gallery saat kiosk dibuka.
+
+### 2. Sinkronisasi Gallery Karyawan
+
+```http
+POST /api/v1/cache/sync
 Content-Type: application/json
-X-Biometric-Secret: <FACE_ENGINE_SECRET>
+X-Biometric-Secret: <BIOMETRIC_SHARED_SECRET>
+```
 
+Payload JSON:
+
+```json
 {
   "replace_all": true,
-  "source_version": "employees-2026-12-11T10:00:00Z",
+  "source_version": "gallery-version-hash",
+  "similarity_threshold": 0.50,
+  "ambiguity_margin": 0.08,
   "employees": [
     {
       "employee_id": 123,
-      "external_karyawan_id": 7812,
-      "company_id": 9,
-      "id_karyawan": "KRY-000123",
+      "external_karyawan_id": 123,
+      "company_id": 8,
+      "entitasshelter_id": null,
+      "cabang_id": 1,
+      "proyek_id": null,
+      "id_karyawan": "EMP-123",
+      "id_absensi": null,
       "nama_karyawan": "Nama Karyawan",
-      "embeddings": [{"vector": [0.012, -0.031], "model_name": "buffalo_s"}]
+      "embeddings": [
+        {
+          "vector": [0.012, -0.031],
+          "model_name": "buffalo_s",
+          "pose_label": "front",
+          "quality_score": 92.5
+        }
+      ]
     }
   ]
 }
 ```
 
-### 4. Pengenalan wajah
+Response memuat `status: "ok"`, `synced_employees`, `total_vectors`, `total_prototypes`, `high_risk_count`, dan `gallery_version`. Mooding memvalidasi `gallery_version` serta `synced_employees` sama dengan jumlah data yang dikirim.
 
-Kamera mengirim beberapa frame ke `/api/face-engine/api/v1/recognize`. Output engine berisi `decision`, `employee`, `confidence_score`, `liveness_passed`, `quality_metrics`, `top1_score`, `score_margin`, dan `attestation_token`. Hanya keputusan `VERIFIED` yang boleh diteruskan sebagai absensi.
-
-### 5. Pengiriman event absensi
-
-Aplikasi utama menerima hasil verified dan menyimpan aturan bisnisnya sendiri. Event dikirim ke:
+### 3. Pendaftaran Wajah (Enrollment)
 
 ```http
-POST /api/integrations/face-attendance/events
-X-Signature: <HMAC_SHA256>
-Content-Type: application/json
+POST /api/v1/enroll
+Content-Type: multipart/form-data
+X-Biometric-Secret: <BIOMETRIC_SHARED_SECRET>
 ```
 
-Gunakan `idempotency_key` UUID yang sama saat retry. Server utama wajib menganggap key yang sama sebagai event yang sama agar jaringan retry tidak membuat absensi ganda. Tipe yang didukung: `clock_in`, `clock_out`, `break_start`, `break_end`, `overtime_start`, dan `overtime_end`.
+Form field:
+- `external_karyawan_id` (int, wajib)
+- `pose_label` (string: `"front"`, `"slight_left"`, atau `"slight_right"`)
+- `images` (file gambar, satu atau lebih)
 
-## Pembagian kepemilikan data
+Engine memvalidasi tepat satu wajah terdeteksi, kualitas frame (blur, brightness, ukuran wajah, pose), outlier embedding, serta benturan kemiripan dengan karyawan lain di cache. Response (`status: "enrolled"`) mengembalikan `embeddings`, `prototypes`, `mean_embedding`, opsional `secondary_*` (`sface`), dan `samples_metadata` untuk disimpan oleh Mooding ke tabel `karyawan_face_embeddings`.
 
-| Data | Pemilik | Di engine |
-|---|---|---|
-| Master karyawan, NIK, cabang, shift | Aplikasi utama | Cache minimum untuk pencocokan |
-| Foto pendaftaran | Aplikasi utama | Diproses sementara, tidak menjadi UI publik |
-| Embedding/prototype | Aplikasi utama sebagai sumber | Cache gallery lokal terenkripsi |
-| Aturan masuk/pulang dan payroll | Aplikasi utama | Tidak disimpan sebagai keputusan final |
-| Hasil deteksi | Engine | Dikirim sebagai event |
-| Absensi final dan laporan | Aplikasi utama | Tidak menjadi sumber kebenaran |
+### 4. Pengenalan Wajah (Kiosk Recognition)
 
-## Deployment VPS
-
-Laravel menjadi proxy/API gateway, sedangkan `face-engine` berjalan sebagai service Python FastAPI pada port internal 8005. Reverse proxy hanya membuka Laravel melalui HTTPS. Set `BIOMETRIC_ENGINE_URL`, `BIOMETRIC_SHARED_SECRET`, `INTEGRATION_SECRET`, dan `APP_URL` melalui environment server. Jangan memakai secret default pada production.
-
-## Tabel database
-
-Tabel yang wajib untuk mode engine: `employees`, `face_embeddings`, `kiosk_locations`, `kiosk_devices`, `attendance_events`, `absensi_integration_receipts`, `system_settings`, dan tabel cache/jobs Laravel. `face_verification_attempts` dipakai untuk audit teknis.
-
-### Fungsi tabel engine dan data dari aplikasi utama
-
-| Tabel | Data yang dikirim dari aplikasi utama | Disimpan untuk |
-|---|---|---|
-| `employees` | `external_karyawan_id`, identitas ringkas, `company_id`, cabang/proyek, status aktif | Menghubungkan hasil wajah ke karyawan yang benar dan membatasi gallery per perusahaan/lokasi |
-| `face_embeddings` | Hasil embedding/prototype dari proses enrollment, versi model, pose, skor kualitas | Pencocokan wajah lokal tanpa harus mengirim foto mentah pada setiap deteksi |
-| `kiosk_locations` | ID lokasi, nama cabang/proyek, status aktif | Menentukan lokasi resmi perangkat dan validasi lintas lokasi |
-| `kiosk_devices` | `device_id`, lokasi, token perangkat, status aktif | Mengidentifikasi kamera yang mengirim event dan mengamankan akses mesin |
-| `attendance_events` | Hasil verifikasi, `employee_id`, waktu, tipe absensi, confidence, liveness, bukti foto opsional | Antrean event sebelum dikirim atau disinkronkan ke aplikasi utama |
-| `absensi_integration_receipts` | `idempotency_key` dan hash payload event | Mencegah retry jaringan membuat absensi ganda |
-| `face_verification_attempts` | Metadata proses deteksi: score, kualitas, liveness, alasan ditolak | Audit teknis dan pemeriksaan mengapa wajah diterima atau ditolak |
-| `system_settings` | Secret/config internal yang memang diperlukan server | Menyimpan konfigurasi engine yang tidak boleh berada di frontend |
-
-Aplikasi utama tetap menjadi sumber kebenaran untuk nama lengkap, NIK, shift, aturan masuk/pulang, payroll, laporan, dan status absensi final. Engine hanya menerima salinan minimum untuk pencocokan cepat, lalu mengirim hasil verifikasi kembali sebagai event. Jika data karyawan berubah atau dinonaktifkan, aplikasi utama harus mengirim sinkronisasi ulang agar cache `employees` dan `face_embeddings` ikut berubah.
-
-Data foto pendaftaran diproses oleh Python untuk menghasilkan embedding. Foto mentah tidak perlu dikirim pada setiap absensi. Embedding yang tersimpan harus diperlakukan sebagai data biometrik sensitif, dibatasi aksesnya, dienkripsi saat transit, dan tidak dikirim ke browser atau pihak lain tanpa kebutuhan integrasi yang jelas.
-
-Tabel panel HRD seperti `hrd_users`, `business_entities`, `shift_snapshots`, `attendance_button_configs`, dan `sync_logs` masih ada selama masa kompatibilitas route lama. Tabel tersebut boleh di-drop hanya setelah aplikasi utama mengambil alih sinkronisasi master dan route HRD/fallback sudah dinonaktifkan. Migration cleanup harus dijalankan pada database dummy atau setelah backup.
-
-## Menjalankan lokal
-
-```bash
-composer run dev
-python -m uvicorn app.main:app --app-dir face-engine --host 127.0.0.1 --port 8005
-npm run build
+```http
+POST /api/v1/recognize
+Content-Type: multipart/form-data
+X-Biometric-Secret: <BIOMETRIC_SHARED_SECRET>
 ```
 
-Uji halaman mesin di `/machine`, lalu cek `/api/face-engine/health` dari server Laravel.
+Form field:
+- `frames` (file gambar frame kamera)
+- `company_id` (int, wajib)
+- `allowed_company_ids` (JSON array atau comma-separated ID perusahaan yang diizinkan)
+- `proyek_id` (int, opsional)
+- `cabang_id` (int, opsional)
+- `challenge_type` (string, default `"BLINK"`; kiosk Mooding memakai `"FRONTAL"` untuk mode 1-foto)
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Response utama:
+- `decision`: hanya `"VERIFIED"` yang dianggap lolos verifikasi; nilai penolakan lain (`RETRY`, `QUALITY_REJECTED`, `SPOOF_REJECTED`, dll.) disertai `reject_reason` dan `message`.
+- `employee`: ringkasan data karyawan (`employee_id`, `external_karyawan_id`, `company_id`, `proyek_id`, `cabang_id`, `id_karyawan`, `nama_karyawan`).
+- `confidence_score`, `best_score`, `top1_score`, `top2_score`, `score_margin`, `liveness_passed`, `quality_metrics`.
+- `attestation_token` & `attestation_timestamp` (hadir saat `decision == "VERIFIED"`).
 
-## About Laravel
+### 5. Verifikasi Klaim 1:1 & Scan Collision (Opsional)
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+- `POST /api/v1/verify/claimed` (`frames[]`, `claimed_employee_id`) untuk pencocokan wajah 1:1 terhadap satu ID karyawan.
+- `GET /api/v1/gallery/collision-scan` untuk memindai pasangan identitas yang memiliki kemiripan tinggi di cache.
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+---
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Verifikasi `attestation_token` di Mooding
 
-## Learning Laravel
+Saat `decision == "VERIFIED"`, engine membuat token HMAC-SHA256 sebagai bukti verifikasi:
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
-
-```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+```text
+payload = "{employee_id}:{attestation_timestamp}:VERIFIED"
+attestation_token = HMAC_SHA256(payload, BIOMETRIC_SHARED_SECRET)
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+Sisi Mooding dapat memverifikasi token ini menggunakan `FACE_ATTENDANCE_BIOMETRIC_SECRET` sebelum mencatat absensi final.
 
-## Contributing
+---
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+## Troubleshooting Cepat
 
-## Code of Conduct
-
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
-
-## Security Vulnerabilities
-
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
-
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+1. **HTTP 401 `"Kunci akses biometrik tidak valid"` atau Mooding error `"Autentikasi Face Engine gagal"`**
+   - Pastikan `BIOMETRIC_SHARED_SECRET` di `face-engine/.env` sama persis dengan `FACE_ATTENDANCE_BIOMETRIC_SECRET` di `.env` Mooding (minimal 32 karakter).
+   - Pastikan engine dijalankan lewat `run.bat` atau dari dalam folder `face-engine/` supaya `.env` terbaca.
+2. **`cached_employees: 0` setelah restart**
+   - Cek apakah `DATABASE_PATH=./data/local_cache.sqlite3` bisa ditulis, lalu klik tombol sinkronisasi / muat ulang halaman Kiosk di Mooding agar Mooding memanggil `POST /api/v1/cache/sync`.
+3. **Mooding gagal koneksi di server staging/production**
+   - Pastikan `FACE_ATTENDANCE_ENGINE_URL` memakai `https://` jika `APP_ENV` Mooding bukan `local` atau `testing`.
+4. **Module error saat menjalankan Python**
+   - Pastikan dependency di `face-engine/requirements.txt` terpasang pada environment Python 3.11 (`face-engine/.venv`).
